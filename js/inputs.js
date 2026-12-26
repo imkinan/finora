@@ -17,7 +17,7 @@ function Numeric({value,onChange,...props}){
   const group=locale==='en-US'?',':'.';
   const index=i=>display.slice(0,i).split(group).join('').length;
   function edit(el,start,end,insert){
-    if(insert===null)return;
+    if(insert===null||props.inputMode==='numeric'&&insert.includes('-'))return;
     const draft=raw.slice(0,start)+insert+raw.slice(end);
     if(!/^-?\d*(,\d*)?$/.test(draft)||props.inputMode==='numeric'&&draft.includes(','))return;
     const next=draft.replace(/^(-?)0+(?=\d)/,'$1').replace(/^(-?),/,'$10,');

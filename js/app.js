@@ -125,7 +125,9 @@ function investmentStats(s,a){
       cost=null;
     }
     running=round(running+step);
-    if(running===0)cost=0;
+    // A write-down is not a disposal. Keep the principal even at zero value.
+    if(running===0&&(unit||t.type==='transfer'))cost=0;
+    if(!unit&&before===0&&step>0&&t.type==='adjust'&&cost===0&&!Number.isFinite(a.openingCost))cost=null;
     history.push({t,step,fee,result,allocated});
   }
   const known=cost!==null&&Number.isFinite(cost)&&running===qty;
@@ -146,7 +148,8 @@ function investmentError(s){
   }
   for(const a of s.accounts.filter(investment)){
     const u=unitOf(a);
-    if(a.valueOnly!==undefined&&(typeof a.valueOnly!=='boolean'||a.valueOnly&&a.units)||
+    if(a.archived!=null&&typeof a.archived!=='boolean'||
+       a.valueOnly!==undefined&&(typeof a.valueOnly!=='boolean'||a.valueOnly&&a.units)||
        ['notes','platform'].some(k=>a[k]!=null&&typeof a[k]!=='string'))return 'Saldo investasi tidak valid.';
     if(u&&!(Number.isFinite(a.price)&&a.price>0))return 'Harga atau kurs '+a.name+' harus positif.';
     if(!Number.isFinite(a.open)||a.open<0||!Number.isFinite(balance(s.tx,a)))return 'Saldo investasi tidak valid.';
@@ -590,7 +593,7 @@ const newest=tx=>[...tx].reverse().sort((a,b)=>b.date.localeCompare(a.date));
 function TxRow({t,s,m,children}){
   const a=s.accounts.find(x=>x.id===t.acc)||{},b=s.accounts.find(x=>x.id===t.to)||{};
   const converts=t.type==='transfer'&&(a.cls!=='Kas & bank'||b.cls!=='Kas & bank');
-  const where=t.type==='transfer'?`${a.name} ke ${b.name}`:a.name;
+  const where=personal(t.type==='transfer'?`${a.name} ${locale==='en-US'?'to':'ke'} ${b.name}`:a.name);
   const sign=t.type==='in'?'+':(t.type==='out'||t.type==='debt')?'−':t.type==='adjust'?(t.amt<0?'−':'+'):'';
   const date=new Date(t.date+'T00:00').toLocaleDateString(locale,{day:'numeric',month:'short'});
   return html`<li className="row"><div>${personal(t.label)}<div className="sub">${date}, ${t.debtGroup?'Cicilan · '+partLabel[t.debtPart]:converts?'Konversi aset':TYPES[t.type]}, ${where}${t.type==='out'&&t.cat?', '+t.cat:''}${t.type==='transfer'&&t.qty?' · '+m(t.qty,unitOf(a)||unitOf(b)||'unit'):''}</div></div>
@@ -644,7 +647,8 @@ function Form({title,init,fields,onSave,onClose,hide=false}){
     </div>
   </div>`;
 }
-const personal=text=>locale==="en-US"?new String(text??""):text;
+// Mark literal user text before the UI translation boundary.
+const personal=text=>locale==='en-US'?new String(text??''):text;
 const opt=list=>list.map(x=>[x.id,personal(x.name)]);
 const txFields=(s,m)=>v=>{
   const src=v.type==='transfer'||v.type==='adjust'?s.accounts:v.type==='debt'?s.accounts.filter(a=>a.cls==='Kas & bank'):s.accounts.filter(a=>!investment(a));
@@ -830,9 +834,9 @@ function Portfolio({s,m,hide,openAcc,openPrice,openBasis,openTrade,deleteTrade,c
     </section>
     ${items.length>0&&html`<section className="card"><h2>Komposisi portofolio</h2>
       <div className="portfolio-allocation">${held.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls} style=${{flex:total>0?val:1,background:colors[i%colors.length],display:total>0&&val===0?'none':'block'}}/>`})}</div>
-      <div className="portfolio-legend">${held.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls}><span><${Dot} c=${colors[i%colors.length]}/>${cls}</span><b className="n">${m(val)}</b><small className="sub">${hide?'•••':total>0?(val/total*100).toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1})+'%':'0%'}</small></div>`})}</div>
+      <div className="portfolio-legend">${held.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls}><span><${Dot} c=${colors[i%colors.length]}/>${category(cls)}</span><b className="n">${m(val)}</b><small className="sub">${hide?'•••':total>0?(val/total*100).toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1})+'%':'0%'}</small></div>`})}</div>
     </section>`}
-    <div className="toolbar"><h2>Kepemilikan</h2><select aria-label="Filter investasi" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua instrumen</option><option value="archive">Arsip</option>${INVEST.map(x=>html`<option key=${x} value=${x}>${x}</option>`)}</select></div>
+    <div className="toolbar"><h2>Kepemilikan</h2><select aria-label="Filter investasi" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua instrumen</option><option value="archive">Arsip</option>${INVEST.map(x=>html`<option key=${x} value=${x}>${category(x)}</option>`)}</select></div>
     ${!visible.length&&html`<section className="card"><h2>Belum ada instrumen</h2><p className="sub">Tambah RDPU, tabungan USD, emas, atau ETF. Satu akun investasi mewakili satu produk.</p><button className="link" onClick=${()=>openAcc(undefined,'RDPU')}>Tambah instrumen pertama</button></section>`}
     <div className="fund-grid">${visible.map(x=>{const a=x.a,u=unitOf(a),legacy=!u;
       const priceLabel=a.cls==='Tabungan USD'?'Kurs USD/IDR':a.cls==='RDPU'?'NAB/unit':a.cls==='Emas'?'Harga jual/gram':u==='unit'?'Harga per unit':'Harga/saham';
@@ -860,7 +864,7 @@ function Portfolio({s,m,hide,openAcc,openPrice,openBasis,openTrade,deleteTrade,c
         <div className="fund-actions"><button className="act" onClick=${()=>archive(a)}>${a.archived?'Pulihkan':'Arsipkan'}</button><button className="act" onClick=${()=>delAcc(a)}>Hapus</button></div>
         <details className="fund-history"><summary>Riwayat investasi (${x.history.length})</summary>
           ${!x.history.length&&html`<p className="sub">Belum ada transaksi setelah saldo awal / snapshot. Transaksi lama tetap tersedia di menu Transaksi.</p>`}
-          ${x.history.map(h=>html`<div key=${h.t.id} className="row"><div><b>${h.t.type==='transfer'?(h.step>0?'Beli / top up':'Jual / cairkan'):'Penyesuaian'}</b><p className="sub">${h.t.date} · ${h.t.label}</p>${h.t.type==='transfer'&&html`<p className="sub">${m(h.t.amt)}${h.fee?' · biaya '+m(h.fee):''}${h.result!==null?' · hasil terealisasi '+gain(h.result):''}</p>`}</div><div className="right"><span className="n">${h.step>0?'+':'−'}${m(Math.abs(h.step),u)}</span>${h.t.trade&&!snapshotLocked(s,h.t.id)&&html`<div><${Confirm} label="Hapus transaksi" onYes=${()=>deleteTrade(h.t)}/></div>`}</div></div>`)}
+          ${x.history.map(h=>html`<div key=${h.t.id} className="row"><div><b>${h.t.type==='transfer'?(h.step>0?'Beli / top up':'Jual / cairkan'):'Penyesuaian'}</b><p className="sub">${h.t.date} · ${personal(h.t.label)}</p>${h.t.type==='transfer'&&html`<p className="sub">${m(h.t.amt)}${h.fee?' · biaya '+m(h.fee):''}${h.result!==null?' · hasil terealisasi '+gain(h.result):''}</p>`}</div><div className="right"><span className="n">${h.step>0?'+':'−'}${m(Math.abs(h.step),u)}</span>${h.t.trade&&!snapshotLocked(s,h.t.id)&&html`<div><${Confirm} label="Hapus transaksi" onYes=${()=>deleteTrade(h.t)}/></div>`}</div></div>`)}
         </details>
       </section>`;
     })}</div>
@@ -930,7 +934,7 @@ function Installments({s,m,hide,month,openLoan,openSchedule,editDue,openPayment,
         </details>`}
         <details className="fund-history"><summary>Riwayat pembayaran (${history.length})</summary>
           ${!history.length&&html`<p className="sub">Belum ada pembayaran yang tercatat.</p>`}
-          ${history.map(h=>html`<div className="debt-due" key=${h.id}><div className="toolbar"><b>${h.date}</b><b className="n">${m(h.total)}</b></div><div className="debt-due-values"><span>Pokok <b>${m(h.principal)}</b></span><span>Bunga <b>${m(h.interest)}</b></span><span>Admin <b>${m(h.fee)}</b></span></div><p className="sub">${s.accounts.find(a=>a.id===h.acc)?.name||''} · ${h.label}</p>
+          ${history.map(h=>html`<div className="debt-due" key=${h.id}><div className="toolbar"><b>${h.date}</b><b className="n">${m(h.total)}</b></div><div className="debt-due-values"><span>Pokok <b>${m(h.principal)}</b></span><span>Bunga <b>${m(h.interest)}</b></span><span>Admin <b>${m(h.fee)}</b></span></div><p className="sub">${s.accounts.find(a=>a.id===h.acc)?.name||''} · ${personal(h.label)}</p>
             ${!l.archived&&html`<div>${h.locked?html`<span className="sub">Riwayat sebelum jadwal saat ini</span>`:html`<${Confirm} label="Hapus pembayaran" onYes=${()=>removePayment(l,h)}/>`}</div>`}
           </div>`)}
         </details>
@@ -1018,7 +1022,7 @@ function Publications({s,m,month,go,openAcademic,openPublication,deletePublicati
     ${!filtered.length&&html`<section className="card"><h2>${all.length?'Tidak ada artikel yang cocok':'Mulai perjalanan publikasi'}</h2><p className="sub">${all.length?'Ubah filter untuk melihat artikel lainnya.':'Tambahkan naskah yang sedang disusun, jurnal tujuan, kuartil, dan perkiraan insentif P3.'}</p>${!all.length&&html`<button className="link" onClick=${()=>openPublication()}>Tambah artikel pertama</button>`}</section>`}
     <div className="fund-grid">${filtered.map(p=>html`<section className="card fund-card p3-card" key=${p.id}>
       <div className="toolbar"><span className="fund-chip">${QUARTILES[p.quartile]}${p.year?' · '+p.year:''}</span><span className="fund-chip">${PUB_STAGES[p.stage]}</span></div>
-      <h2>${personal(p.title)}</h2><p className="sub">${p.journal||'Jurnal belum ditentukan'}${p.publishedDate?' · Terbit '+p.publishedDate:''}</p>
+      <h2>${personal(p.title)}</h2><p className="sub">${p.journal?personal(p.journal):'Jurnal belum ditentukan'}${p.publishedDate?' · Terbit '+p.publishedDate:''}</p>
       ${p.doi&&html`<p className="sub p3-wrap">DOI: ${p.doi}</p>`}
       <div className="fund-balance"><span className="sub">Diterima aktual · ${p.status}</span><strong className="n">${m(p.received)}</strong></div>
       <div className="bar fund-progress" role="progressbar" aria-label="Progres pencairan P3" aria-valuenow=${Math.min(100,p.estimate>0?Math.round(p.received/p.estimate*100):0)} aria-valuemin="0" aria-valuemax="100"><i style=${{width:Math.min(100,p.estimate>0?p.received/p.estimate*100:0)+'%'}}/></div>
@@ -1361,7 +1365,7 @@ let activeRaw=null, recoveryProblem='', writeError='';
 function loadLedger(){
   activeRaw=null;recoveryProblem='';
   try{activeRaw=localStorage.getItem(DATA_KEY);return activeRaw===null?blank():parseBackup(activeRaw)}
-  catch(e){recoveryProblem='Data lokal tidak dapat dibuka: '+e.message+'. Data asli tidak dihapus. Pulihkan melalui Pengaturan.';return blank()}
+  catch(e){recoveryProblem=locale==='en-US'?'Unable to open the local ledger. Your original data is preserved. Restore a backup in Settings. '+tr(e.message):'Data lokal tidak dapat dibuka: '+e.message+'. Data asli tidak dihapus. Pulihkan melalui Pengaturan.';return blank()}
 }
 function persistLedger(next,replace=false){
   const clean=validatedLedger(next),json=JSON.stringify(clean);
@@ -1398,6 +1402,13 @@ function csvCell(v){
 }
 function reportCSV(s,r){
   const rows=[['FINORA V10.1.0','Periode',r.start,r.end],['Pemasukan aktual',r.income],['Pengeluaran aktual',r.expense],['Pokok utang',r.principal],['Surplus setelah pokok',r.surplus],['Transfer internal (bukan pengeluaran)',r.transfer],[],['Posisi saat ini (bukan historis)',TODAY],['Aset',r.assets],['Liabilitas',r.debts],['Kekayaan bersih',r.net],[],['Akun','Kategori','Unit','Jumlah','Nilai Rp','Dicadangkan Rp'],...r.accounts.map(a=>[a.name,a.cls,a.unit||'Rp',a.qty,a.value,a.reserved]),[],['Tanggal','Jenis','Akun','Tujuan','Label','Kategori/sumber','Nominal','Satuan nominal','Kuantitas transfer'],...r.tx.map(t=>{const a=s.accounts.find(a=>a.id===t.acc),b=s.accounts.find(a=>a.id===t.to);return [t.date,TYPES[t.type],a?.name,b?.name,t.label,t.cat||s.sources.find(x=>x.id===t.src)?.name||'',t.amt,t.type==='adjust'?(unitOf(a)||'Rp'):'Rp',t.qty??'']})];
+  // Translate static headers only. Names, notes and numeric cells stay literal.
+  const firstAccount=rows.findIndex(row=>row[0]==='Akun')+1,transactions=firstAccount+r.accounts.length+1;
+  for(let i=0;i<firstAccount-1;i++)if(rows[i].length)rows[i][0]=tr(rows[i][0]);
+  rows[0][1]=tr(rows[0][1]);
+  for(const i of [firstAccount-1,transactions])rows[i]=rows[i].map(tr);
+  for(let i=firstAccount;i<transactions-1;i++)rows[i][1]=tr(rows[i][1]);
+  for(let i=transactions+1;i<rows.length;i++)rows[i][1]=tr(rows[i][1]);
   return '\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
 }
 function PwaStatus(){
@@ -1490,22 +1501,24 @@ function App(){
     const problem=bad?`Tidak bisa dihapus: jumlah di ${bad.name} akan menjadi negatif.`:ledgerError({...s,tx});
     const allocations={...s.allocations};delete allocations[id];problem?setNote(problem):update({...s,tx,allocations});
   };
-  const openAcc=(a,defaultCls='Kas & bank')=>setModal({kind:'acc',title:a?'Ubah akun':'Tambah akun',
+  const openAcc=(a,defaultCls='Kas & bank')=>setModal({kind:'acc',title:investment(a||{cls:defaultCls})?(a?'Ubah instrumen':'Tambah investasi'):(a?'Ubah akun':'Tambah akun'),
     init:a?{mode:'simple',value:str(a.open),platform:a.platform,notes:a.notes,id:a.id,name:a.name,cls:a.cls,open:str(a.open),price:unitOf(a)?str(a.quote??a.price):'',currency:a.quoteCurrency||'IDR',fx:a.fx?str(a.fx):'',priceDate:a.priceDate||TODAY,symbol:a.symbol||'',openingCost:a.openingCost==null?'':str(a.openingCost)}:{name:'',cls:defaultCls,open:'',price:'',currency:'IDR',fx:'',priceDate:TODAY,symbol:'',openingCost:''}});
   const saveAcc=v=>{
     const old=s.accounts.find(a=>a.id===v.id),snapshot=!!old?.basis||!!old?.cutover;
+    // Hidden unit fields are never authoritative when saving the simple view.
+    const preserve=old&&unitOf(old)&&v.mode!=='advanced';
     const cls=v.cls,{units,valueOnly}=modes(old,v,cls);
-    const unit=unitOf({cls,units,valueOnly}),open=snapshot?old.open:round(parseNum(!unit&&investment({cls})&&(!old||old.cls!==cls||!s.tx.some(t=>t.to===old.id||t.acc===old.id))?v.value:v.open));
+    const unit=unitOf({cls,units,valueOnly}),open=snapshot||preserve?old.open:round(parseNum(!unit&&investment({cls})&&(!old||old.cls!==cls||!s.tx.some(t=>t.to===old.id||t.acc===old.id))?v.value:v.open));
     const quote=parseNum(v.price),currency=cls!=='Tabungan USD'&&investment({cls})&&v.currency==='USD'?'USD':'IDR';
     const fx=unit&&currency==='USD'?parseNum(v.fx):1,price=unit?quote*fx:undefined;
     const openingCost=v.openingCost===''||v.openingCost==null?null:parseNum(v.openingCost);
     if(!v.name.trim()||!Object.hasOwn(CATS,cls))return 'Isi nama dan kategori akun.';
     if(old&&(investment(old)||s.tx.some(t=>t.acc===old.id||t.to===old.id)||s.funds.some(f=>f.acc===old.id))&&old.cls!==cls)return 'Kategori akun yang memiliki riwayat tidak dapat diubah.';
     if(!Number.isFinite(open)||open<0)return 'Isi saldo awal yang valid.';
-    if(unit&&(!Number.isFinite(quote)||quote<=0||!Number.isFinite(fx)||fx<=0||!Number.isFinite(price)||!validDate(v.priceDate||TODAY)||(v.priceDate||TODAY)>TODAY))return 'Isi harga, kurs, dan tanggal yang valid.';
+    if(unit&&!preserve&&(!Number.isFinite(quote)||quote<=0||!Number.isFinite(fx)||fx<=0||!Number.isFinite(price)||!validDate(v.priceDate||TODAY)||(v.priceDate||TODAY)>TODAY))return 'Isi harga, kurs, dan tanggal yang valid.';
     if(investment({cls})&&openingCost!==null&&(!Number.isFinite(openingCost)||openingCost<0||open===0&&openingCost!==0))return 'Modal awal tidak valid.';
-    const a={...old,id:v.id||uid(),name:v.name.trim(),cls,units,valueOnly,platform:v.platform||'',notes:v.notes||'',open,price,quote:unit?quote:undefined,quoteCurrency:currency,fx:unit?fx:undefined,priceDate:unit?(v.priceDate||TODAY):undefined,symbol:v.symbol||'',openingCost:investment({cls})?openingCost:undefined};
-    if(old&&unit&&v.mode!=='advanced'){
+    const a={...old,id:v.id||uid(),name:v.name.trim(),cls,units,valueOnly,platform:v.platform||'',notes:v.notes||'',open,price,quote:unit?quote:undefined,quoteCurrency:currency,fx:unit?fx:undefined,priceDate:unit?(v.priceDate||TODAY):old?.priceDate,symbol:v.symbol||'',openingCost:investment({cls})?openingCost:undefined};
+    if(preserve){
       for(const k of ['open','quote','quoteCurrency','fx','price','priceDate'])a[k]=old[k];
     }
     const accounts=v.id?s.accounts.map(x=>x.id===v.id?a:x):[...s.accounts,a];
@@ -1529,7 +1542,7 @@ function App(){
   const commitInv=next=>{const problem=ledgerError(next);if(problem)return problem;return update(next)?'':writeError};
   const patchAccount=(a,changes)=>commitInv({...s,accounts:s.accounts.map(x=>x.id===a.id?{...x,...changes}:x)});
   const openPrice=a=>{
-    const u=unitOf(a),foreign=a.quoteCurrency==='USD';
+    const u=unitOf(a),foreign=!!u&&a.quoteCurrency==='USD';
     setModal({title:'Perbarui '+(u?'harga / kurs':'nilai pasar')+' · '+a.name,
       init:{price:str(u?(a.quote??a.price):balance(s.tx,a)),fx:a.fx?str(a.fx):'',date:TODAY},
       fields:()=>[{k:'price',num:1,label:u?(a.cls==='Tabungan USD'?'Kurs rupiah per USD':'Harga per '+u+' ('+(foreign?'USD':'Rp')+')'):'Nilai pasar total (Rp)'},...(foreign?[{k:'fx',num:1,label:'Kurs USD/IDR'}]:[]),{k:'date',type:'date',label:'Tanggal penilaian'}],
@@ -1564,8 +1577,10 @@ function App(){
       fields:v=>[{k:'qty',num:1,label:'Jumlah unit / saham saat ini'},{k:'currency',label:'Mata uang harga',options:a.cls!=='Tabungan USD'?[['IDR','IDR'],['USD','USD']]:[['IDR','IDR']]},{k:'price',num:1,label:'Harga pasar per unit / saham' },...(v.currency==='USD'?[{k:'fx',num:1,label:'Kurs USD/IDR'}]:[]),{k:'cost',num:1,label:'Modal tersisa (Rp, opsional)'},{k:'confirm',label:'Konfirmasi konversi',options:[['no','Pilih konfirmasi'],['yes','Ya, ganti satuan saldo; pertahankan transaksi lama'] ],hint:'Nilai Rp lama '+m(current)+'. Nilai baru harus setara (selisih maksimal Rp1 akibat pembulatan).'}],
       onSave:v=>{
         const qty=round(parseNum(v.qty)),quote=parseNum(v.price),fx=v.currency==='USD'?parseNum(v.fx):1,price=quote*fx,cost=v.cost===''||v.cost==null?null:parseNum(v.cost);
-        if(v.confirm!=='yes'||!Number.isFinite(qty)||qty<0||!Number.isFinite(price)||price<=0||Math.abs(qty*price-current)>1||cost!==null&&(!Number.isFinite(cost)||cost<0||qty===0&&cost!==0))return 'Cek kuantitas × harga × kurs, modal, dan konfirmasi; nilai harus sama dengan saldo Rp saat ini.';
-        return patchAccount(a,{units:true,valueOnly:false,open:qty,price,quote,fx,quoteCurrency:v.currency,priceDate:TODAY,openingCost:cost,basis:undefined,cutover:{date:TODAY,ids:snapshotIds(s,a),oldValue:current}});
+        if(v.confirm!=='yes'||!Number.isFinite(qty)||qty<=0||!(quote>0&&fx>0)||!Number.isFinite(price)||price<=0||Math.abs(qty*price-current)>1||cost!==null&&(!Number.isFinite(cost)||cost<0||qty===0&&cost!==0))return 'Cek kuantitas × harga × kurs, modal, dan konfirmasi; nilai harus sama dengan saldo Rp saat ini.';
+        const next={...s,accounts:s.accounts.map(x=>x.id!==a.id?x:{...x,units:true,valueOnly:false,open:qty,price,quote,fx,quoteCurrency:v.currency,priceDate:TODAY,openingCost:cost,basis:undefined,cutover:{date:TODAY,ids:snapshotIds(s,a),oldValue:current}})};
+        // This changes the balance unit. Snapshot the prior ledger before committing.
+        return update(next,true)?'':writeError;
       }});
   };
   const bankAccounts=s.accounts.filter(a=>a.cls==='Kas & bank');
@@ -1923,7 +1938,7 @@ function App(){
   const openAllocation=()=>{const income=s.tx.filter(t=>t.type==='in'&&t.date.startsWith(month));if(!income.length){setNote('Catat pemasukan aktual terlebih dahulu.');return}setModal({title:'Alokasi per pemasukan',init:{id:income[0].id},fields:v=>[{k:'id',label:'Pemasukan',options:income.map(t=>[t.id,t.label+' · '+m(t.amt)])},...POS.map(p=>({k:p,label:p,num:1,hint:'Nominal Rp'}))],onSave:v=>{const t=income.find(t=>t.id===v.id),a=Object.fromEntries(POS.map(p=>[p,parseNum(v[p]??s.allocations[t.id]?.[p]??0)]));if(Object.values(a).some(x=>!Number.isFinite(x)||x<0)||sum(Object.values(a),x=>x)>t.amt)return 'Alokasi tidak valid atau melebihi pemasukan.';const allocations={...s.allocations,[t.id]:a};const nominal=Object.fromEntries(POS.map(p=>[p,sum(income,x=>allocations[x.id]?.[p]||0)]));update({...s,allocations,nominal:{...s.nominal,[month]:nominal}});return ''}})};
   const backup=()=>{if(recoveryProblem){if(activeRaw!==null)downloadFile('finora-recovery-raw-'+TODAY+'.json',activeRaw,'application/json');else setNote('Data lokal tidak tersedia.');return}downloadFile('finora-backup-'+TODAY+'.json',JSON.stringify(s,null,2),'application/json')};
   const restoreData=next=>{if(window.confirm(locale==='en-US'?'Replace the ledger with '+next.accounts.length+' accounts and '+next.tx.length+' transactions? A local recovery copy will be saved.':'Ganti seluruh ledger dengan backup ini? '+next.accounts.length+' akun, '+next.tx.length+' transaksi. Salinan data sebelumnya disimpan lokal.')){if(update(next,true))setNote('Backup berhasil dipulihkan. Periksa saldo dan transaksi.')}};
-  const restore=async e=>{const input=e.target;try{const file=input.files[0];if(!file)return;if(file.size>MAX_BACKUP)throw Error('Backup terlalu besar (maksimum 4 MiB).');restoreData(parseBackup(await file.text()))}catch(err){setNote('Impor gagal: '+err.message)}finally{input.value=''}};
+  const restore=async e=>{const input=e.target;try{const file=input.files[0];if(!file)return;if(file.size>MAX_BACKUP*4)throw Error('Backup terlalu besar (maksimum 4 MiB).');restoreData(parseBackup(await file.text()))}catch(err){setNote('Impor gagal: '+err.message)}finally{input.value=''}};
   const recover=()=>{try{const raw=localStorage.getItem(RECOVERY_KEY);if(!raw)throw Error('Tidak ada snapshot pemulihan.');restoreData(parseBackup(raw))}catch(e){setNote('Pemulihan gagal: '+e.message)}};
   const exportRecovery=()=>{try{const raw=localStorage.getItem(RECOVERY_KEY);if(!raw)throw Error('Tidak ada snapshot pemulihan.');downloadFile('finora-recovery-'+TODAY+'.json',raw,'application/json')}catch(e){setNote(e.message)}};
   const checkData=()=>{try{validatedLedger(s);setNote('Validasi struktur dan perhitungan lulus. Cocokkan juga saldo dengan sumber resmi.')}catch(e){setNote('Audit gagal: '+e.message)}};

@@ -29,7 +29,7 @@ with sync_playwright() as pw:
  def field(t):return d.locator('label').filter(has_text=t).first.locator('input,select')
  def fill(t,v):field(t).fill(v)
  def submit():
-  button('Simpan')
+  button('Simpan' if p.locator('html').get_attribute('lang')=='id-ID' else 'Save')
   if d.count():raise AssertionError(d.inner_text()[-300:])
  for i,cat in enumerate(['RDPU','ETF global','Saham Indonesia','Saham AS','Emas']):
   if i:button('+ Tambah investasi')
@@ -84,6 +84,15 @@ with sync_playwright() as pw:
   fill(t,'8000' if action.startswith('+') else '9000')
   submit()
  assert p.evaluate("()=>{const s=loadLedger(),x=investmentStats(s,s.accounts.at(-1));return x.qty===0.125&&x.realized===1000&&x.basis===200000}")
+ # A hidden price draft cannot revalue an existing unit position.
+ old=state()['accounts'][-1]
+ p.locator('.fund-card').last.get_by_text('Ubah instrumen').click()
+ field('Mode').select_option('advanced')
+ fill('Harga pasar','')
+ field('Mode').select_option('simple')
+ fill('Platform','Broker')
+ submit()
+ assert state()['accounts'][-1]==dict(old,platform='Broker')
  button('Ringkasan')
  p.locator('.hero[role=button]').click()
  p.wait_for_selector('.worth-row')
@@ -108,6 +117,32 @@ with sync_playwright() as pw:
  assert state()==before
  button('Investments')
  button('+ Add investment')
+ fill('Account / instrument','Investasi')
+ field('Instrument currency').select_option('USD')
+ button('Save')
+ assert d.get_by_role('alert').is_visible()
+ fill('Current value','500000')
+ fill('Opening cost','400000')
+ submit()
+ p.locator('.fund-card').last.get_by_text('Update value').click()
+ assert d.locator('[inputmode=decimal]').count()==1
+ fill('Total market value','0')
+ submit()
+ assert p.evaluate("()=>{const s=loadLedger(),x=investmentStats(s,s.accounts.at(-1));return x.basis===400000&&x.roi===-100}")
+ p.locator('.fund-card').last.get_by_text('Update value').click()
+ fill('Total market value','500000')
+ submit()
+ prior=state()
+ p.locator('.fund-card').last.get_by_text('Enable units').click()
+ d.locator('[inputmode=decimal]').nth(0).fill('2')
+ d.locator('[inputmode=decimal]').nth(1).fill('250000')
+ d.locator('select').last.select_option('yes')
+ button('Save')
+ assert p.evaluate("JSON.parse(localStorage.getItem('finora.recovery'))")==prior
+ assert state()['accounts'][-1]['units']
+ before=state()
+ assert p.evaluate("()=>{const s=loadLedger(),csv=reportCSV(s,reportData(s,TODAY.slice(0,7)));return csv.includes('Actual income')&&csv.includes('Investasi')}")
+ button('+ Add investment')
  v=field('Current value')
  v.press_sequentially('1250000.50')
  assert v.input_value()=='1,250,000.50',v.input_value()
@@ -120,16 +155,43 @@ with sync_playwright() as pw:
  v.evaluate('el=>el.setSelectionRange(2,2)')
  v.press('Backspace')
  assert v.input_value()=='234,567,890.25'
+ v.fill('0')
+ d.locator('input').first.focus()
+ v.focus()
+ assert v.evaluate('e=>e.selectionStart===0&&e.selectionEnd===1')
+ v.press_sequentially('25')
+ assert v.input_value()=='25'
+ v.fill('')
+ assert v.input_value()==''
+ v.press_sequentially('234567890.25')
+ p.evaluate("caches.open('unrelated-cache').then(()=>true)")
  Handler.revision=True
  p.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)")
  p.evaluate('new Promise(resolve=>{if(window.finoraPwa.update)resolve(true);else window.addEventListener("finora-pwa",()=>resolve(true),{once:true})})')
  assert d.is_visible() and v.input_value()=='234,567,890.25'
  button('Cancel')
  with p.expect_navigation():button('Update available · Reload after saving')
- assert p.evaluate("caches.keys().then(ks=>ks.some(k=>k.endsWith('10.1.1'))&&!ks.some(k=>k.endsWith('10.1.0')))")
+ assert p.evaluate("caches.keys().then(ks=>ks.some(k=>k.endsWith('10.1.1-r2'))&&!ks.some(k=>k.endsWith('10.1.0-r2')))")
+ assert p.evaluate("caches.has('unrelated-cache')")
  p.context.set_offline(True)
  p.reload()
  button('Investments')
  assert state()==before
+ p.goto(p.url+'?installed=1')
+ button('Investments')
+ assert state()==before
+ # Render every navigation destination in both languages from the offline shell.
+ for language in ['id','en']:
+  p.evaluate("language=>{localStorage.setItem('finora.language',JSON.stringify(language));localStorage.setItem(DATA_KEY,JSON.stringify(seed()))}",language)
+  p.reload()
+  p.wait_for_selector('aside nav button')
+  for w in [1280,768,390]:
+   p.set_viewport_size({'width':w,'height':844})
+   for i in range(15):
+    p.evaluate("i=>document.querySelectorAll('aside nav button')[i].click()",i)
+    p.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
+    assert p.locator('main h1').inner_text()
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth'),(language,w,i)
+  p.set_viewport_size({'width':1280,'height':900})
  assert not errors,errors
  print('PASS')

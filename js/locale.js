@@ -116,7 +116,17 @@ Data & backup|Data & backup
 function tr(value){
   if(locale!=='en-US'||typeof value!=='string')return value;
   const key=value.trim();
-  return translations.has(key)?value.replace(key,translations.get(key)):value;
+  if(translations.has(key))return value.replace(key,()=>translations.get(key));
+  // Translate the interface part of composite titles, retaining literal names.
+  const title=key.match(/^(.+?) · (.+)$/);
+  if(title&&translations.has(title[1]))return translations.get(title[1])+' · '+title[2];
+  const message=key.match(/^(Impor gagal|Pemulihan gagal|Audit gagal|Perubahan tidak disimpan): (.+)$/);
+  if(message)return tr(message[1])+': '+tr(message[2]);
+  const fragment=key.match(/^(· Return belum direalisasi|· hasil terealisasi|· biaya|Saldo bebas|Kuantitas saat ini|Nilai Rp lama|Maksimal|Nominal|Persen) (.+)$/);
+  if(fragment)return value.replace(fragment[1],tr(fragment[1]));
+  const quantity=key.match(/^(Jumlah unit|Jumlah|Saldo sebenarnya saat ini) \((.+)\)$/);
+  if(quantity)return tr(quantity[1])+' ('+tr(quantity[2])+')';
+  return value;
 }
 function localizedElement(type,props,...children){
   if(typeof type==='string'&&locale==='en-US'){
