@@ -1,7 +1,7 @@
 'use strict';
 const SCOPE=self.registration.scope;
 const PREFIX='finora-shell:'+SCOPE+':';
-const CACHE=PREFIX+'10.0.0';
+const CACHE=PREFIX+'10.1.0-r2';
 const FILES=[
   "index.html",
   "manifest.webmanifest",
@@ -9,6 +9,8 @@ const FILES=[
   "js/theme-init.js",
   "css/base.css",
   "css/design-system.css",
+  "js/en.js",
+  "js/locale.js", "js/inputs.js",
   "js/app.js",
   "js/compat.js",
   "js/vendor/react.js",
@@ -36,9 +38,12 @@ self.addEventListener('activate',event=>{
 self.addEventListener('fetch',event=>{
   const req=event.request;if(req.method!=='GET')return;
   const url=new URL(req.url);
-  if(req.mode==='navigate'&&(url.href===SCOPE||url.href===INDEX)){
+  if(req.mode==='navigate'&&[SCOPE,INDEX].includes(url.origin+url.pathname)){
     event.respondWith((async()=>{const c=await caches.open(CACHE);return await c.match(INDEX)||fetch(req)})());return;
   }
   if(!URLS.has(url.href))return;
   event.respondWith((async()=>{const c=await caches.open(CACHE);return await c.match(req)||fetch(req)})());
+});
+self.addEventListener('message',e=>{
+  if(e.data==='activate')e.waitUntil(self.skipWaiting());
 });

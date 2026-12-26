@@ -143,3 +143,7 @@ input[type=range]{min-height:24px}
 .report-month{margin-right:8px}.report-month:last-child{margin-right:0}
 .report-legend{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0;color:var(--mute);font-size:12px}.report-legend span{margin-right:10px}
 @media(max-width:860px){.report-month{min-width:96px}}
+.hero[role=button]{cursor:pointer}
+.hero[role=button]:focus-visible{outline:3px solid #C6A78D;outline-offset:3px}
+button.worth-row{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:48px;text-align:left;color:inherit;background:transparent;overflow-wrap:anywhere;gap:12px}
+.fund-actions button{min-height:44px}
