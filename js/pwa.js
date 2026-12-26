@@ -10,11 +10,12 @@
   window.addEventListener('load',async()=>{
     try{
       const reg=await navigator.serviceWorker.register('./sw.js',{scope:'./'});
-      if(reg.waiting)signal('Update tersedia. Tutup semua tab FINORA lalu buka kembali.');
+      function offer(){info.update=()=>{if(!reg.waiting)return location.reload();navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});reg.waiting.postMessage('activate')};signal('Update tersedia')}
+      if(reg.waiting)offer();
       reg.addEventListener('updatefound',()=>{
         const worker=reg.installing;
         if(worker)worker.addEventListener('statechange',()=>{
-          if(worker.state==='installed'&&navigator.serviceWorker.controller)signal('Update tersedia. Tutup semua tab FINORA lalu buka kembali.');
+          if(worker.state==='installed'&&navigator.serviceWorker.controller)offer();
           if(worker.state==='redundant')signal('Pemasangan cache gagal. Coba muat ulang saat online.');
         });
       });

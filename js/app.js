@@ -1,14 +1,19 @@
 
 const {useState}=React;
-const html=htm.bind(React.createElement);
+const html=htm.bind(localizedElement);
 
 /* ===== Data: constants and fictional seed ===== */
 const TODAY=new Date().toLocaleDateString('sv-SE');
 const CATS={'Kas & bank':'','RDPU':'','Tabungan USD':'USD','Emas':'g','ETF':'','Lainnya':''}; /* value = unit, '' = Rupiah */
-const INVEST=['RDPU','Tabungan USD','Emas','ETF'];
+const INVEST=['RDPU','RDPT','Reksa dana saham','Reksa dana campuran','Saham Indonesia','Saham AS','ETF Indonesia','ETF global','Emas','Valuta asing','SBN','Obligasi lain','Investasi lainnya','Tabungan USD','ETF'];
+for(const cls of INVEST)CATS[cls]??='';
+const category=c=>({RDPU:'RDPU · Pasar uang',RDPT:'RDPT · Pendapatan tetap',SBN:'SBN · Obligasi pemerintah'}[c]||c);
+const modes=(old,v,cls)=>old&&old.cls===cls?
+  {units:old.units,valueOnly:old.valueOnly}:
+  {units:investment({cls})&&v.mode==='advanced',valueOnly:investment({cls})&&v.mode!=='advanced'};
 const investment=a=>!!a&&INVEST.includes(a.cls);
-const unitOf=a=>a?(a.units&&a.cls==='RDPU'?'unit':a.units&&a.cls==='ETF'?'saham':CATS[a.cls]||''):'';
-const quoteCurrency=a=>a.cls==='Tabungan USD'||a.cls==='ETF'&&a.quoteCurrency==='USD'?'USD':'IDR';
+const unitOf=a=>!a||a.valueOnly?'':CATS[a.cls]||(a.units?(/Saham|ETF/.test(a.cls)?'saham':'unit'):'');
+const quoteCurrency=a=>a.cls==='Tabungan USD'||a.quoteCurrency==='USD'?'USD':'IDR';
 const priceIDR=a=>unitOf(a)?a.price:1;
 const valueOf=(s,a)=>balance(s.tx,a)*priceIDR(a);
 const TYPES={out:'Pengeluaran',in:'Pemasukan',transfer:'Transfer internal',adjust:'Penyesuaian saldo',debt:'Bayar pokok utang'};
@@ -141,6 +146,8 @@ function investmentError(s){
   }
   for(const a of s.accounts.filter(investment)){
     const u=unitOf(a);
+    if(a.valueOnly!==undefined&&(typeof a.valueOnly!=='boolean'||a.valueOnly&&a.units)||
+       ['notes','platform'].some(k=>a[k]!=null&&typeof a[k]!=='string'))return 'Saldo investasi tidak valid.';
     if(u&&!(Number.isFinite(a.price)&&a.price>0))return 'Harga atau kurs '+a.name+' harus positif.';
     if(!Number.isFinite(a.open)||a.open<0||!Number.isFinite(balance(s.tx,a)))return 'Saldo investasi tidak valid.';
     if(a.openingCost!==undefined&&a.openingCost!==null&&!(Number.isFinite(a.openingCost)&&a.openingCost>=0))return 'Modal awal tidak valid.';
@@ -350,7 +357,7 @@ function seed(){
 
 const toDate=ym=>{const [y,mo]=ym.split('-').map(Number);return new Date(y,mo-1,1)};
 const shift=(ym,n)=>{const d=toDate(ym);d.setMonth(d.getMonth()+n);return d.toLocaleDateString('sv-SE').slice(0,7)};
-const monthName=(ym,o={month:'long',year:'numeric'})=>toDate(ym).toLocaleDateString('id-ID',o);
+const monthName=(ym,o={month:'long',year:'numeric'})=>toDate(ym).toLocaleDateString(locale,o);
 
 /* ===== Phase 7: lecturer forecasts (never ledger entries) ===== */
 const CAL_KINDS={holiday:'Libur nasional / instansi',collective:'Cuti bersama',leave:'Cuti pribadi',absence:'Tidak hadir'};
@@ -485,9 +492,10 @@ function calc(s,month){
     count:s.accounts.length,debtNames:s.liabilities.filter(l=>owed(s.tx,l)>0).map(l=>l.name).join(', '),
     prices:s.accounts.filter(a=>unitOf(a)).map(a=>`${a.name} ${rupiah(a.price)} per ${unitOf(a)}`).join(', ')};
 }
-const rupiah=v=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',minimumFractionDigits:0,maximumFractionDigits:0}).format(v);
+const rupiah=v=>new Intl.NumberFormat(locale,{style:'currency',currency:'IDR',minimumFractionDigits:0,maximumFractionDigits:0}).format(v);
 /* accepts 1.500.000, 1500000, 2,5 and 2.5 */
 function parseNum(x){
+  if(typeof x==="number")return x;
   let t=String(x).replace(/\s|rp/gi,'');
   if(t.includes(','))t=t.replace(/\./g,'').replace(',','.');
   else if(/^[1-9]\d{0,2}(\.\d{3})+$/.test(t))t=t.replace(/\./g,'');
@@ -526,9 +534,9 @@ const QuickActions=({openTx,go,onClose,hasAccounts})=>html`<div className="quick
 const Dot=({c})=>html`<i className="dot" style=${{background:c}}/>`;
 
 /* ===== Dashboard components ===== */
-function NetWorth({c,m}){
-  return html`<section className="hero">
-    <span>Kekayaan bersih</span><strong className="big n">${m(c.net)}</strong>
+function NetWorth({c,m,go}){
+  return html`<section className="hero" role="button" tabIndex="0" onClick=${()=>go('Kekayaan bersih')} onKeyDown=${e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();go('Kekayaan bersih')}}}>
+    <span>Kekayaan bersih</span> ↗<strong className="big n">${m(c.net)}</strong>
     <div className="rule" title="Garis emas: porsi liabilitas terhadap aset"><i style=${{width:(c.assets>0?Math.min(100,Math.max(0,c.debts/c.assets*100)):0)+'%'}}/></div>
     <div className="split">
       <div>Total aset<br/><b className="n">${m(c.assets)}</b><small>${c.count} akun dan aset</small></div>
@@ -557,11 +565,11 @@ function CashFlow({flow,m}){
 function Allocation({c,m}){
   const colors=['var(--c1)','#A8BBA2','#C4A46B','#DCC69B','#7d8b85','#4d6b5f'];
   let at=0;
-  const stops=c.alloc.map(([,v],i)=>{const from=at;at+=v/c.gross*100;return `${colors[i]} ${from}% ${at}%`}).join(',');
+  const stops=c.alloc.map(([,v],i)=>{const from=at;at+=v/c.gross*100;return `${colors[i%colors.length]} ${from}% ${at}%`}).join(',');
   return html`<section className="card"><h2>Alokasi aset</h2>
     ${!c.gross?html`<div className="empty-state chart-empty">Belum ada aset untuk ditampilkan.</div>`:html`<div className="alloc">
       <div className="donut" role="img" aria-label="Diagram alokasi aset" style=${{background:stops?`conic-gradient(${stops})`:"var(--line)"}}/>
-      <ul>${c.alloc.map(([k,v],i)=>html`<li className="row" key=${k} title=${m(v)}><span><${Dot} c=${colors[i]}/>${k}</span><span className="n">${Math.round(v/c.gross*100)}%</span></li>`)}</ul>
+      <ul>${c.alloc.map(([k,v],i)=>html`<li className="row" key=${k} title=${m(v)}><span><${Dot} c=${colors[i%colors.length]}/>${k}</span><span className="n">${Math.round(v/c.gross*100)}%</span></li>`)}</ul>
     </div>`}
     <p className="sub">Harga manual: ${c.prices||'belum ada aset berunit'}.</p>
   </section>`;
@@ -571,7 +579,7 @@ function Goals({c,m,go}){
     ${!c.goals.length&&html`<p className="sub">Belum ada tujuan keuangan.</p>`}
     ${c.goals.map(g=>{const pct=Math.round(g.have/g.target*100);
       return html`<div className="goal" key=${g.id}>
-        <div className="row"><span>${g.name}</span><span className="n">${pct}%</span></div>
+        <div className="row"><span>${personal(g.name)}</span><span className="n">${pct}%</span></div>
         <div className="bar"><i style=${{width:Math.min(100,pct)+'%'}}/></div>
         <p className="sub"><span className="n">${m(g.have,g.unit)}</span> dari <span className="n">${m(g.target,g.unit)}</span> ·  ${g.sources}${g.unit&&g.unit!=='USD'&&g.unit!=='g'?' · target dalam satuan instrumen':''}</p>
       </div>`})}
@@ -584,8 +592,8 @@ function TxRow({t,s,m,children}){
   const converts=t.type==='transfer'&&(a.cls!=='Kas & bank'||b.cls!=='Kas & bank');
   const where=t.type==='transfer'?`${a.name} ke ${b.name}`:a.name;
   const sign=t.type==='in'?'+':(t.type==='out'||t.type==='debt')?'−':t.type==='adjust'?(t.amt<0?'−':'+'):'';
-  const date=new Date(t.date+'T00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short'});
-  return html`<li className="row"><div>${t.label}<div className="sub">${date}, ${t.debtGroup?'Cicilan · '+partLabel[t.debtPart]:converts?'Konversi aset':TYPES[t.type]}, ${where}${t.type==='out'&&t.cat?', '+t.cat:''}${t.type==='transfer'&&t.qty?' · '+m(t.qty,unitOf(a)||unitOf(b)||'unit'):''}</div></div>
+  const date=new Date(t.date+'T00:00').toLocaleDateString(locale,{day:'numeric',month:'short'});
+  return html`<li className="row"><div>${personal(t.label)}<div className="sub">${date}, ${t.debtGroup?'Cicilan · '+partLabel[t.debtPart]:converts?'Konversi aset':TYPES[t.type]}, ${where}${t.type==='out'&&t.cat?', '+t.cat:''}${t.type==='transfer'&&t.qty?' · '+m(t.qty,unitOf(a)||unitOf(b)||'unit'):''}</div></div>
     <div className="right"><span className="n">${sign}${m(Math.abs(t.amt),t.type==='adjust'?unitOf(a):'')}</span>${children&&html`<div>${children}</div>`}</div></li>`;
 }
 function Recent({s,m,go}){
@@ -597,7 +605,7 @@ function Recent({s,m,go}){
 /* ===== Forms ===== */
 function Confirm({label,onYes}){
   const [ask,setAsk]=useState(false);
-  return html`<button className=${ask?'act err':'act'} onClick=${()=>{if(ask){setAsk(false);onYes()}else setAsk(true)}} onBlur=${()=>setAsk(false)}>${ask?'Ya, '+label.toLowerCase():label}</button>`;
+  return html`<button className=${ask?'act err':'act'} onClick=${()=>{if(ask){setAsk(false);onYes()}else setAsk(true)}} onBlur=${()=>setAsk(false)}>${ask?(locale==='en-US'?'Yes, '+tr(label).toLowerCase():'Ya, '+label.toLowerCase()):label}</button>`;
 }
 const focusDialog=node=>{if(node&&!node.contains(document.activeElement))node.focus()};
 function dialogKeys(e,onClose){
@@ -628,7 +636,7 @@ function Form({title,init,fields,onSave,onClose,hide=false}){
       <h2>${title}</h2>
       ${list.map(f=>html`<label key=${f.k}>${f.label}
         ${f.options?html`<select value=${pick(f)} onChange=${change(f.k)}>${f.options.map(([o,l])=>html`<option key=${o} value=${o}>${l}</option>`)}</select>`
-          :html`<input type=${hide&&f.num&&(!f.type||f.type==='text')?'password':f.type||'text'} inputMode=${f.num?'decimal':undefined} max=${f.type==='date'&&!f.future?TODAY:undefined} value=${v[f.k]??''} onChange=${change(f.k)}/>`}
+          :html`<${f.num?Numeric:"input"} type=${hide&&f.num&&(!f.type||f.type==='text')?'password':f.type||'text'} inputMode=${f.num?'decimal':undefined} max=${f.type==='date'&&!f.future?TODAY:undefined} value=${v[f.k]??''} onChange=${change(f.k)}/>`}
         ${f.hint&&!hide&&html`<small className="sub">${f.hint}</small>`}
       </label>`)}
       ${err&&html`<p className="err" role="alert">${err}</p>`}
@@ -636,7 +644,8 @@ function Form({title,init,fields,onSave,onClose,hide=false}){
     </div>
   </div>`;
 }
-const opt=list=>list.map(x=>[x.id,x.name]);
+const personal=text=>locale==="en-US"?new String(text??""):text;
+const opt=list=>list.map(x=>[x.id,personal(x.name)]);
 const txFields=(s,m)=>v=>{
   const src=v.type==='transfer'||v.type==='adjust'?s.accounts:v.type==='debt'?s.accounts.filter(a=>a.cls==='Kas & bank'):s.accounts.filter(a=>!investment(a));
   const a=src.find(x=>x.id===v.acc)||src[0]||{};
@@ -658,19 +667,29 @@ const accFields=s=>v=>{
   const old=s.accounts.find(a=>a.id===v.id),used=!!old&&(investment(old)||s.tx.some(t=>t.acc===v.id||t.to===v.id)||s.funds.some(f=>f.acc===v.id));
   const cats=used?[old.cls]:Object.keys(CATS);
   const cls=cats.includes(v.cls)?v.cls:cats[0];
-  const units=old&&old.cls===cls?!!old.units:['RDPU','ETF'].includes(cls);
-  const temp={cls,units,quoteCurrency:v.currency};
-  const unit=unitOf(temp),foreign=cls==='ETF'&&v.currency==='USD';
+  const {units,valueOnly}=modes(old,v,cls);
+  const temp={cls,units,valueOnly,quoteCurrency:v.currency};
+  const unit=unitOf(temp),foreign=cls!=='Tabungan USD'&&v.currency==='USD';
   const hasSnapshot=!!old?.basis||!!old?.cutover;
-  const f=[{k:'name',label:'Nama akun / instrumen'},{k:'cls',label:'Kategori',options:cats.map(c=>[c,c])}];
-  if(!hasSnapshot)f.push({k:'open',num:1,label:'Saldo awal ('+(unit||'Rp')+')',hint:used?'Mengubah saldo awal ikut mengubah saldo sekarang.':''});
-  if(investment(temp))f.push({k:'symbol',label:'Kode / ticker / platform (opsional)'});
-  if(cls==='ETF'&&unit)f.push({k:'currency',label:'Mata uang harga ETF',options:[['IDR','IDR'],['USD','USD']]});
-  if(unit){
-    f.push({k:'price',num:1,label:cls==='Tabungan USD'?'Kurs manual (Rp per USD)':cls==='RDPU'?'NAB per unit (Rp)':cls==='Emas'?'Harga jual kembali per gram (Rp)':'Harga pasar per saham ('+(foreign?'USD':'Rp')+')'});
+  const f=[{k:'name',label:'Nama akun / instrumen'},{k:'cls',label:'Kategori',options:cats.map(c=>[c,category(c)])}];
+  if(investment(temp)){
+    f.push({k:'mode',label:'Mode',options:[['simple','Sederhana'],['advanced','Lanjutan']]});
+    f.push({k:'platform',label:'Platform / broker'});
+    if(cls!=='Tabungan USD'&&(!old||!unit||v.mode==='advanced'))f.push({k:'currency',label:unit?'Mata uang harga':'Mata uang instrumen (nilai dalam Rp)',options:[['IDR','IDR'],['USD','USD']]});
+    if(!unit){
+      if(!used||!hasSnapshot&&!s.tx.some(t=>t.to===old.id||t.acc===old.id))f.push({k:'value',num:1,label:'Nilai saat ini (Rp)'});
+      else if(!hasSnapshot)f.push({k:'open',num:1,label:'Saldo awal (Rp)',hint:'Gunakan Perbarui nilai untuk penilaian terbaru.'});
+    }
+  }
+  if(!hasSnapshot&&((unit&&(!old||v.mode==='advanced'))||!investment(temp)))f.push({k:'open',num:1,label:'Saldo awal ('+(unit||'Rp')+')',hint:used?'Mengubah saldo awal ikut mengubah saldo sekarang.':''});
+  if(v.mode==='advanced')f.push({k:'symbol',label:'Ticker (opsional)'});
+
+  if(unit&&(!old||v.mode==='advanced')){
+    f.push({k:'price',num:1,label:cls==='Tabungan USD'?'Kurs manual (Rp per USD)':cls==='RDPU'&&!foreign?'NAB per unit (Rp)':cls==='Emas'&&!foreign?'Harga jual kembali per gram (Rp)':(unit==='saham'?'Harga pasar per saham (':'Harga per '+unit+' (')+(foreign?'USD':'Rp')+')'});
     if(foreign)f.push({k:'fx',num:1,label:'Kurs USD/IDR manual (Rp per USD)'});
     f.push({k:'priceDate',type:'date',label:'Tanggal harga / kurs'});
   }
+  if(investment(temp))f.push({k:'notes',label:'Catatan (opsional)'});
   if(investment(temp)&&!hasSnapshot)f.push({k:'openingCost',num:1,label:'Total modal dari saldo awal (Rp, opsional)',hint:'Kosongkan jika tidak tahu. Modal tidak sama dengan nilai pasar saat ini.'});
   return f;
 };
@@ -680,12 +699,12 @@ function Accounts({s,m,c,openAcc,openTx,delAcc,reset,go}){
   return html`<div className="stack">
     <div className="toolbar"><span>Total aset <b className="n">${m(c.assets)}</b></span><button className="btn primary" onClick=${()=>openAcc()}>Tambah akun</button></div>
     <section className="card">${!s.accounts.length&&html`<div className="empty-state"><p>Belum ada akun.</p><button className="btn primary" onClick=${()=>openAcc()}>Tambah akun pertama</button></div>`}<ul>${s.accounts.map(a=>{const u=unitOf(a),q=balance(s.tx,a);
-      return html`<li className="row" key=${a.id}><div>${a.name}<div className="sub">${a.cls}${u&&`, ${m(q,u)} × ${m(a.price)}`}</div>${reserved(s,a.id)>0&&html`<div className="sub">Dicadangkan ${m(reserved(s,a.id),u)} · Bebas ${m(freeQty(s,a),u)}</div>`}</div>
+      return html`<li id=${"item-"+a.id} className="row" key=${a.id}><div>${personal(a.name)}<div className="sub">${a.cls}${u&&`, ${m(q,u)} × ${m(a.price)}`}</div>${reserved(s,a.id)>0&&html`<div className="sub">Dicadangkan ${m(reserved(s,a.id),u)} · Bebas ${m(freeQty(s,a),u)}</div>`}</div>
         <div className="right"><span className=${q<0?'n err':'n'}>${m(q*(u?a.price:1))}</span>
           <div><button className="act" onClick=${()=>openAcc(a)}>Ubah</button><button className="act" onClick=${()=>openTx({type:'adjust',acc:a.id})}>Sesuaikan saldo</button><${Confirm} label="Hapus" onYes=${()=>delAcc(a)}/></div>
         </div></li>`})}</ul></section>
     <section className="card"><div className="toolbar"><h2>Liabilitas</h2><button className="link" onClick=${()=>go('Cicilan')}>Kelola cicilan</button></div><p className="sub">Saldo pokok berkurang saat pembayaran aktual dicatat.</p>
-      <ul>${s.liabilities.filter(l=>!l.archived).map(l=>html`<li className="row" key=${l.id}><span>${l.name}</span><span className="n">${m(owed(s.tx,l))}</span></li>`)}</ul></section>
+      <ul>${s.liabilities.filter(l=>!l.archived).map(l=>html`<li className="row" key=${l.id}><span>${personal(l.name)}</span><span className="n">${m(owed(s.tx,l))}</span></li>`)}</ul></section>
     <p className="sub">Data contoh dan backup tersedia di Pengaturan.</p>
   </div>`;
 }
@@ -705,7 +724,7 @@ function Income({s,m,c,month,openTx,openSrc,delSrc,go,toggleClosed}){
   return html`<div className="stack">
     <div className="toolbar"><span>Diterima <b className="n">${m(c.income)}</b>, estimasi <b className="n">${m(c.pending)}</b></span><button className="btn primary" onClick=${()=>openSrc()}>Tambah sumber</button></div><div className="toolbar"><button className="btn" onClick=${()=>go('Uang makan')}>Kalender uang makan</button><button className="btn" onClick=${()=>go('Remunerasi')}>Proyeksi pendapatan</button><button className="btn" onClick=${()=>go('Publikasi & P3')}>Publikasi & P3</button></div>
     <section className="card"><ul>${c.sources.map(x=>html`<li className="row" key=${x.id}>
-      <div>${x.name}<div className="sub">${x.detail} · ${m(x.expected)}${x.closed?' · Estimasi ditutup':x.wait?', belum diterima '+m(x.wait):''}</div></div>
+      <div>${personal(x.name)}<div className="sub">${x.detail} · ${m(x.expected)}${x.closed?' · Estimasi ditutup':x.wait?', belum diterima '+m(x.wait):''}</div></div>
       <div className="right"><span className="n">${m(x.got)}</span><div>
         <button className="act" onClick=${()=>x.managed==='p3'?go('Publikasi & P3'):openTx({type:'in',src:x.id,amt:x.wait||'',label:x.name,date:dayIn(month)})}>Catat diterima</button>
         <button className="act" onClick=${()=>openSrc(x)}>Ubah</button>${(x.wait>0||x.closed)&&html`<button className="act" onClick=${()=>toggleClosed(x.id,month)}>${x.closed?'Buka estimasi':'Tutup estimasi'}</button>`}<${Confirm} label="Hapus" onYes=${()=>delSrc(x)}/></div></div></li>`)}</ul></section>
@@ -716,11 +735,11 @@ function Budget({s,m,c,hide,month,setPct,applyTpl,openTpl,toggleEst,openDest,ope
   const moves=c.lines.filter(l=>l.planned>0&&name(s.from)&&name(s.dest[l.p])&&s.dest[l.p]!==s.from);
   return html`<div className="stack">
     <section className="card"><div className="toolbar"><h2>Anggaran vs aktual</h2>
-        <select aria-label="Terapkan template" value="" onChange=${e=>applyTpl(e.target.value)}><option value="">Terapkan template</option>${s.templates.map(t=>html`<option key=${t.id} value=${t.id}>${t.name}</option>`)}</select></div>
+        <select aria-label="Terapkan template" value="" onChange=${e=>applyTpl(e.target.value)}><option value="">Terapkan template</option>${s.templates.map(t=>html`<option key=${t.id} value=${t.id}>${personal(t.name)}</option>`)}</select></div>
       <p className="sub">Dasar alokasi <span className="n">${m(c.base)}</span>. <label><input type="checkbox" checked=${!!s.useEst} onChange=${toggleEst}/> Sertakan estimasi</label></p>
       <div className="toolbar"><button className="btn" onClick=${switchMode}>${fixed?"Gunakan persentase":"Gunakan nominal Rp"}</button><button className="btn" onClick=${openAllocation}>Alokasi per pemasukan</button></div><p className="sub">Dialokasikan ${m(allocated)} · Sisa ${m(c.base-allocated)}</p><p className=${!fixed&&total>100?'sub err':'sub'}> ${fixed?"Mode nominal":"Total alokasi "+total+"%"}${!fixed&&total>100?', melebihi pemasukan':''}</p>
       ${c.lines.map(l=>{const left=l.planned-l.actual,saving=SAVE.includes(l.p);return html`<div className="goal" key=${l.p}>
-        <div className="row"><span>${l.p}</span><span>${fixed?html`<input type=${hide?'password':'text'} style=${{width:130}} inputMode="numeric" aria-label=${"Nominal "+l.p} value=${l.planned} onChange=${e=>setNominal(l.p,e.target.value)}/>`:html`<input className="pct" inputMode="numeric" aria-label=${"Persen "+l.p} value=${l.pct} onChange=${e=>setPct(l.p,e.target.value)}/>%`}</span></div>
+        <div className="row"><span>${l.p}</span><span>${fixed?html`<${Numeric} type=${hide?'password':'text'} style=${{width:130}} inputMode="numeric" aria-label=${"Nominal "+l.p} value=${l.planned} onChange=${e=>setNominal(l.p,e.target.value)}/>`:html`<${Numeric} className="pct" inputMode="numeric" aria-label=${"Persen "+l.p} value=${l.pct} onChange=${e=>setPct(l.p,e.target.value)}/>%`}</span></div>
         <div className="bar"><i className=${!saving&&left<0?'over':''} style=${{width:Math.min(100,l.planned?l.actual/l.planned*100:l.actual?100:0)+'%'}}/></div>
         ${l.p==='Cicilan'&&html`<p className="sub">Jadwal belum dibayar bulan ini: ${m(c.debtSummary.due)} (pokok, bunga, biaya). ${c.debtSummary.noSchedule?c.debtSummary.noSchedule+' utang belum memiliki jadwal.':''}</p>`}<p className="sub">Aktual <span className="n">${m(l.actual)}</span> dari <span className="n">${m(l.planned)}</span>, ${left<0?(saving?'lebih ':'lewat ')+m(-left):'sisa '+m(left)}</p></div>`})}
       ${!fixed&&html`<button className="link" onClick=${openTpl}>Simpan sebagai template</button>`}</section>
@@ -730,7 +749,7 @@ function Budget({s,m,c,hide,month,setPct,applyTpl,openTpl,toggleEst,openDest,ope
       <button className="link" onClick=${openDest}>Atur tujuan transfer</button></section>
     <section className="card"><h2>Pengeluaran rutin</h2>
       <ul>${s.recurring.map(r=>{const done=s.tx.some(t=>t.rec===r.id&&t.date.startsWith(month)),due=month+'-'+String(r.day).padStart(2,'0'),late=!done&&due<TODAY;
-        return html`<li className="row" key=${r.id}><div>${r.name}<div className=${late?'sub err':'sub'}>${done?'✓ Sudah dibayar':(late?'Terlambat, tanggal ':'Jatuh tempo tanggal ')+r.day}, ${r.cat}</div></div>
+        return html`<li className="row" key=${r.id}><div>${personal(r.name)}<div className=${late?'sub err':'sub'}>${done?'✓ Sudah dibayar':(late?'Terlambat, tanggal ':'Jatuh tempo tanggal ')+r.day}, ${r.cat}</div></div>
         <div className="right"><span className="n">${m(r.amt)}</span><div>
           ${!done&&html`<button className="act" onClick=${()=>openTx({type:'out',acc:r.acc,amt:r.amt,cat:r.cat,rec:r.id,label:r.name,date:due<TODAY?due:TODAY})}>Catat bayar</button>`}
           <button className="act" onClick=${()=>openRec(r)}>Ubah</button><${Confirm} label="Hapus" onYes=${()=>delRec(r.id)}/></div></div></li>`})}</ul>
@@ -758,7 +777,7 @@ function FundsPage({s,m,month,kind,openFund,openEntry,deleteEntry,archiveFund,de
       const a=s.accounts.find(x=>x.id===f.acc),u=f.unit,have=fundQty(s,f.id),h=fundSummary(s,f,month),pct=f.target?Math.round(have/f.target*100):0;
       const history=newest(s.fundEntries.filter(e=>e.fund===f.id));
       return html`<section className="card fund-card" key=${f.id}>
-        <div className="toolbar"><h2>${f.name}</h2><span className="fund-chip">${f.archived?'Arsip':f.target&&have>=f.target?'Tercapai':isSink?'Rollover aktif':'Aktif'}</span></div>
+        <div className="toolbar"><h2>${personal(f.name)}</h2><span className="fund-chip">${f.archived?'Arsip':f.target&&have>=f.target?'Tercapai':isSink?'Rollover aktif':'Aktif'}</span></div>
         <p className="sub">${a?.name||'Akun tidak tersedia'} · ${u||'IDR'}${f.funding?' · '+f.funding:''}</p>
         <div className="fund-balance"><span className="sub">Saldo dicadangkan saat ini</span><strong className="n">${m(have,u)}</strong></div>
         ${f.target>0&&html`<div><div className="toolbar sub"><span>Target ${m(f.target,u)}</span><b>${pct}%</b></div><div className="bar fund-progress"><i style=${{width:Math.min(100,pct)+'%'}}/></div><p className="sub">${have>=f.target?'Target tercapai':'Kurang '+m(round(f.target-have),u)}</p></div>`}
@@ -787,15 +806,16 @@ function FundsPage({s,m,month,kind,openFund,openEntry,deleteEntry,archiveFund,de
 
 /* ===== Phase 5 UI ===== */
 const pnlClass=v=>v===null?'sub':v<0?'err':'pnl-up';
-function Portfolio({s,m,hide,openAcc,openPrice,openBasis,openTrade,deleteTrade,convertLegacy,go}){
+function Portfolio({s,m,hide,openAcc,openPrice,openBasis,openTrade,deleteTrade,convertLegacy,go,delAcc,archive}){
   const [filter,setFilter]=useState('all');
   const items=s.accounts.filter(investment).map(a=>({a,...investmentStats(s,a)}));
   const total=sum(items,x=>x.value),basis=sum(items,x=>x.basis??0),known=items.every(x=>x.basis!==null);
   const realizedKnown=items.every(x=>x.realized!==null),realized=sum(items,x=>x.realized??0);
   const metric=v=>v===null?'Belum diketahui':m(v);
   const gain=v=>v===null?'Belum diketahui':(v>0?'+':'')+m(v);
-  const visible=items.filter(x=>filter==='all'||x.a.cls===filter);
-  const colors=['#183D35','#A8BBA2','#C4A46B','#799989'];
+  const visible=items.filter(x=>filter==='archive'?x.a.archived:!x.a.archived&&(filter==='all'||x.a.cls===filter));
+  const colors=['#183D35','#A8BBA2','#C4A46B','#799989','#50676D','#92765D','#7B804F','#446E68','#C6A78D','#778795','#8A645D','#A38D85','#597348','#BBB09D','#923'];
+  const held=INVEST.filter(cls=>items.some(x=>x.a.cls===cls));
   return html`<div className="stack">
     <div className="toolbar"><p className="sub">Nilai pasar per catatan harga terakhir · IDR</p><button className="btn primary" onClick=${()=>openAcc(undefined,'RDPU')}>+ Tambah investasi</button></div>
     <section className="hero">
@@ -806,37 +826,38 @@ function Portfolio({s,m,hide,openAcc,openPrice,openBasis,openTrade,deleteTrade,c
         <div><small>Untung / rugi terealisasi</small><b className="n">${gain(realizedKnown?realized:null)}</b></div>
       </div>
       ${!known&&html`<p className="sub" style=${{color:'#DCC69B',marginTop:12}}>Sebagian modal belum diketahui. Isi snapshot modal untuk melihat return.</p>`}
-      <p className="sub" style=${{color:'#DCC69B',marginTop:10}}>Total untung / rugi tercatat: <b className="n">${gain(known&&realizedKnown?total-basis+realized:null)}</b>${known&&basis>0?' · Return belum direalisasi '+(hide?'•••':((total-basis)/basis*100).toFixed(2)+'%'):''}</p><p className="sub" style=${{color:'#A8BBA2',marginTop:8}}>Investasi sudah termasuk dalam total aset; keuntungan bukan pemasukan gaji. Hasil tercatat sejak saldo awal atau snapshot tiap akun.</p>
+      <p className="sub" style=${{color:'#DCC69B',marginTop:10}}>Total untung / rugi tercatat: <b className="n">${gain(known&&realizedKnown?total-basis+realized:null)}</b>${known&&basis>0?' · Return belum direalisasi '+(hide?'•••':((total-basis)/basis*100).toLocaleString(locale,{minimumFractionDigits:2,maximumFractionDigits:2})+'%'):''}</p><p className="sub" style=${{color:'#A8BBA2',marginTop:8}}>Investasi sudah termasuk dalam total aset; keuntungan bukan pemasukan gaji. Hasil tercatat sejak saldo awal atau snapshot tiap akun.</p>
     </section>
     ${items.length>0&&html`<section className="card"><h2>Komposisi portofolio</h2>
-      <div className="portfolio-allocation">${INVEST.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls} style=${{flex:total>0?val:1,background:colors[i],display:total>0&&val===0?'none':'block'}}/>`})}</div>
-      <div className="portfolio-legend">${INVEST.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls}><span><${Dot} c=${colors[i]}/>${cls}</span><b className="n">${m(val)}</b><small className="sub">${hide?'•••':total>0?(val/total*100).toFixed(1)+'%':'0%'}</small></div>`})}</div>
+      <div className="portfolio-allocation">${held.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls} style=${{flex:total>0?val:1,background:colors[i%colors.length],display:total>0&&val===0?'none':'block'}}/>`})}</div>
+      <div className="portfolio-legend">${held.map((cls,i)=>{const val=sum(items.filter(x=>x.a.cls===cls),x=>x.value);return html`<div key=${cls}><span><${Dot} c=${colors[i%colors.length]}/>${cls}</span><b className="n">${m(val)}</b><small className="sub">${hide?'•••':total>0?(val/total*100).toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1})+'%':'0%'}</small></div>`})}</div>
     </section>`}
-    <div className="toolbar"><h2>Kepemilikan</h2><select aria-label="Filter investasi" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua instrumen</option>${INVEST.map(x=>html`<option key=${x} value=${x}>${x}</option>`)}</select></div>
+    <div className="toolbar"><h2>Kepemilikan</h2><select aria-label="Filter investasi" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua instrumen</option><option value="archive">Arsip</option>${INVEST.map(x=>html`<option key=${x} value=${x}>${x}</option>`)}</select></div>
     ${!visible.length&&html`<section className="card"><h2>Belum ada instrumen</h2><p className="sub">Tambah RDPU, tabungan USD, emas, atau ETF. Satu akun investasi mewakili satu produk.</p><button className="link" onClick=${()=>openAcc(undefined,'RDPU')}>Tambah instrumen pertama</button></section>`}
     <div className="fund-grid">${visible.map(x=>{const a=x.a,u=unitOf(a),legacy=!u;
-      const priceLabel=a.cls==='Tabungan USD'?'Kurs USD/IDR':a.cls==='RDPU'?'NAB/unit':a.cls==='Emas'?'Harga jual/gram':'Harga/saham';
+      const priceLabel=a.cls==='Tabungan USD'?'Kurs USD/IDR':a.cls==='RDPU'?'NAB/unit':a.cls==='Emas'?'Harga jual/gram':u==='unit'?'Harga per unit':'Harga/saham';
       const currency=quoteCurrency(a);
-      return html`<section className="card fund-card" key=${a.id}>
-        <div className="toolbar"><h2>${a.name}</h2><span className="fund-chip">${a.cls}</span></div>
-        <p className="sub">${a.symbol||a.cls} ${legacy?' · Saldo IDR (mode lama)':''}</p>
+      return html`<section className="card fund-card" id=${"item-"+a.id} key=${a.id}>
+        <div className="toolbar"><h2>${personal(a.name)}</h2><span className="fund-chip">${a.cls}</span></div>
+        <p className="sub">${a.symbol||a.platform?personal(a.symbol||a.platform):a.cls} ${legacy?' · IDR':''}</p>
         <div className="fund-balance"><span className="sub">Nilai saat ini</span><strong className="n">${m(x.value)}</strong></div>
         <div className="portfolio-stats">
           <div><span className="sub">${legacy?'Saldo tercatat':'Kuantitas'}</span><b className="n">${m(x.qty,u)}</b></div>
           <div><span className="sub">Modal tersisa</span><b className="n">${metric(x.basis)}</b></div>
           <div><span className="sub">Harga rata-rata (Rp)</span><b className="n">${metric(x.avg)}</b></div>
-          <div><span className="sub">${legacy?'Penilaian':'Harga pasar / kurs'}</span><b className="n">${legacy?'Nilai IDR':a.cls==='ETF'&&currency==='USD'?m(a.quote??a.price,'USD'):m(a.price)}</b></div>
+          <div><span className="sub">${legacy?'Penilaian':'Harga pasar / kurs'}</span><b className="n">${legacy?'Nilai IDR':currency==='USD'?m(a.quote??a.price,'USD'):m(a.price)}</b></div>
         </div>
          ${legacy&&a.priceDate&&html`<p className="sub">Penilaian: ${a.priceDate}</p>`}
-        ${!legacy&&html`<p className="sub">${priceLabel} ${a.cls==='ETF'&&currency==='USD'?'· kurs '+m(a.fx)+' / USD · ':''}${a.priceDate?' · '+a.priceDate:' · tanggal belum diisi'}</p>`}
+        ${!legacy&&html`<p className="sub">${priceLabel} ${currency==='USD'?'· kurs '+m(a.fx)+' / USD · ':''}${a.priceDate?' · '+a.priceDate:' · tanggal belum diisi'}</p>`}
         <div className="portfolio-return">
-          <div><span className="sub">Belum direalisasi</span><b className=${'n '+pnlClass(x.unrealized)}>${gain(x.unrealized)}</b><small className="sub">${x.roi===null?'—':hide?'•••':(x.roi>0?'+':'')+x.roi.toFixed(2)+'%'}</small></div>
+          <div><span className="sub">Belum direalisasi</span><b className=${'n '+pnlClass(x.unrealized)}>${gain(x.unrealized)}</b><small className="sub">${x.roi===null?'—':hide?'•••':(x.roi>0?'+':'')+x.roi.toLocaleString(locale,{minimumFractionDigits:2,maximumFractionDigits:2})+'%'}</small></div>
           <div><span className="sub">Terealisasi</span><b className=${'n '+pnlClass(x.realized)}>${gain(x.realized)}</b><small className="sub">${x.trackedFrom?'Sejak '+x.trackedFrom:'Riwayat tercatat'}</small></div>
         </div>
-        ${legacy&&html`<p className="sub">Akun versi lama menyimpan nilai Rp, bukan kuantitas. Return penjualan tidak dihitung tanpa unit; perbarui nilai pasar dan snapshot modal jika diperlukan.</p>`}
+        ${legacy&&html`<p className="sub">Saldo dicatat dalam Rp. Return penjualan tidak dihitung tanpa unit; perbarui nilai pasar dan snapshot modal jika diperlukan.</p>`}
         ${reserved(s,a.id)>0&&html`<p className="sub">Dicadangkan untuk tujuan: ${m(reserved(s,a.id),u)} · Bebas ${m(freeQty(s,a),u)}</p>`}
         <div className="fund-actions"><button className="btn primary" onClick=${()=>openTrade(a,'buy')}>+ Beli / top up</button><button className="btn" onClick=${()=>openTrade(a,'sell')}>Jual / cairkan</button><button className="btn" onClick=${()=>openPrice(a)}>${legacy?'Perbarui nilai':'Perbarui harga'}</button></div>
         <div className="fund-actions"><button className="act" onClick=${()=>openBasis(a)}>Atur snapshot modal</button><button className="act" onClick=${()=>openAcc(a)}>Ubah instrumen</button>${legacy&&html`<button className="act" onClick=${()=>convertLegacy(a)}>Aktifkan unit</button>`}</div>
+        <div className="fund-actions"><button className="act" onClick=${()=>archive(a)}>${a.archived?'Pulihkan':'Arsipkan'}</button><button className="act" onClick=${()=>delAcc(a)}>Hapus</button></div>
         <details className="fund-history"><summary>Riwayat investasi (${x.history.length})</summary>
           ${!x.history.length&&html`<p className="sub">Belum ada transaksi setelah saldo awal / snapshot. Transaksi lama tetap tersedia di menu Transaksi.</p>`}
           ${x.history.map(h=>html`<div key=${h.t.id} className="row"><div><b>${h.t.type==='transfer'?(h.step>0?'Beli / top up':'Jual / cairkan'):'Penyesuaian'}</b><p className="sub">${h.t.date} · ${h.t.label}</p>${h.t.type==='transfer'&&html`<p className="sub">${m(h.t.amt)}${h.fee?' · biaya '+m(h.fee):''}${h.result!==null?' · hasil terealisasi '+gain(h.result):''}</p>`}</div><div className="right"><span className="n">${h.step>0?'+':'−'}${m(Math.abs(h.step),u)}</span>${h.t.trade&&!snapshotLocked(s,h.t.id)&&html`<div><${Confirm} label="Hapus transaksi" onYes=${()=>deleteTrade(h.t)}/></div>`}</div></div>`)}
@@ -870,7 +891,7 @@ function Installments({s,m,hide,month,openLoan,openSchedule,editDue,openPayment,
     <section className="card"><h2>Proyeksi kewajiban 6 bulan</h2><p className="sub">Sisa jadwal pokok + bunga + admin, bukan transaksi otomatis.</p>
       <div className="debt-forecast">${forecast.map(x=>html`<div key=${x.ym}><span className="sub">${monthName(x.ym,{month:'short'})}</span><div className="debt-track"><i style=${{width:hide?'0%':(x.v/max*100)+'%'}}/></div><b className="n">${m(x.v)}</b></div>`)}</div>
     </section>
-    <div className="toolbar"><h2>${archived?'Arsip utang':'Daftar utang'} · ${active.length} aktif</h2><div className="tools"><select aria-label="Filter utang" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua</option>${s.liabilities.map(l=>html`<option key=${l.id} value=${l.id}>${l.name}</option>`)}</select><button className="btn" onClick=${()=>{setArchived(!archived);setFilter('all')}}>${archived?'Lihat aktif':'Lihat arsip'}</button></div></div>
+    <div className="toolbar"><h2>${archived?'Arsip utang':'Daftar utang'} · ${active.length} aktif</h2><div className="tools"><select aria-label="Filter utang" value=${filter} onChange=${e=>setFilter(e.target.value)}><option value="all">Semua</option>${s.liabilities.map(l=>html`<option key=${l.id} value=${l.id}>${personal(l.name)}</option>`)}</select><button className="btn" onClick=${()=>{setArchived(!archived);setFilter('all')}}>${archived?'Lihat aktif':'Lihat arsip'}</button></div></div>
     ${!loans.length&&html`<section className="card"><h2>${archived?'Belum ada arsip':'Belum ada utang'}</h2><p className="sub">${archived?'Utang yang sudah lunas dapat diarsipkan.':'Catat sisa pokok Paylater, cicilan barang, atau pinjaman yang sedang berjalan. Buat jadwal sesuai tagihan.'}</p></section>`}
     <div className="fund-grid">${loans.map(l=>{
       const left=owed(s.tx,l),original=l.original??l.open,paid=moneyRound(original-left),pct=original>0?Math.min(100,Math.max(0,paid/original*100)):100;
@@ -879,11 +900,11 @@ function Installments({s,m,hide,month,openLoan,openSchedule,editDue,openPayment,
       const rate=l.schedule?.rate??0,mode=l.schedule?.mode;
       const status=l.archived?'Arsip':left===0&&upcoming.length===0?'Lunas':upcoming.some(r=>r.date<TODAY)?'Terlambat':'Aktif';
       const primary=upcoming[0];const plannedAccount=s.accounts.find(a=>a.id===l.account);
-      return html`<section className="card fund-card" key=${l.id}>
-        <div className="toolbar"><h2>${l.name}</h2><span className=${'fund-chip '+(status==='Terlambat'?'err':'')}>${status}</span></div>
+      return html`<section className="card fund-card" id=${"item-"+l.id} key=${l.id}>
+        <div className="toolbar"><h2>${personal(l.name)}</h2><span className=${'fund-chip '+(status==='Terlambat'?'err':'')}>${status}</span></div>
         <p className="sub">${l.kind||'Utang'}${l.lender?' · '+l.lender:''}${plannedAccount?' · '+plannedAccount.name:''}</p>
         <div className="fund-balance"><span className="sub">Sisa pokok</span><strong className="n">${m(left)}</strong></div>
-        <div className="toolbar sub"><span>Pokok kontrak ${m(original)}</span><span>${hide?'•••':pct.toFixed(1)+'%'} dilunasi</span></div>
+        <div className="toolbar sub"><span>Pokok kontrak ${m(original)}</span><span>${hide?'•••':pct.toLocaleString(locale,{minimumFractionDigits:1,maximumFractionDigits:1})+'%'} dilunasi</span></div>
         <div className="bar fund-progress"><i style=${{width:hide?'0%':pct+'%'}}/></div>
         <div className="portfolio-stats">
           <div><span className="sub">Pokok telah dibayar (termasuk sebelum dicatat)</span><b className="n">${m(paid)}</b></div>
@@ -956,11 +977,11 @@ function RemunPage({s,m,month,openMonthly,openMonthOverride,removeMonthOverride,
         ${Object.entries(rm.overrides).sort(([a],[b])=>a.localeCompare(b)).map(([ym,v])=>html`<div className="row" key=${ym}><div>${monthName(ym)}<div className="sub">${v===0?'Tidak menerima remun':'Nominal khusus'}</div></div><div className="right"><b className="n">${m(v)}</b><div><button className="act" onClick=${()=>openMonthOverride(ym)}>Ubah</button><${Confirm} label="Hapus" onYes=${()=>removeMonthOverride(ym)}/></div></div></div>`)}
       </section>
       <section className="card fund-card"><div className="toolbar"><h2>Remunerasi semester</h2><span className="fund-chip">${sem.enabled?'Aktif':'Nonaktif'}</span></div><p className="sub">Jadwalkan setiap pencairan secara terpisah karena nominal dan waktu bisa berbeda.</p><div className="fund-actions"><button className="btn" onClick=${openSemester}>Atur sumber</button><button className="btn primary" onClick=${()=>openSemesterEntry()}>+ Jadwal pencairan</button></div>
-        ${!sem.entries.length&&html`<p className="sub">Belum ada jadwal remunerasi semester.</p>`}${[...sem.entries].sort((a,b)=>a.date.localeCompare(b.date)).map(e=>html`<div className="row" key=${e.id}><div><b>${e.name}</b><div className="sub">${e.date} · Estimasi</div></div><div className="right"><b className="n">${m(e.amount)}</b><div><button className="act" onClick=${()=>openSemesterEntry(e)}>Ubah</button><${Confirm} label="Hapus" onYes=${()=>removeSemesterEntry(e.id)}/></div></div></div>`)}
+        ${!sem.entries.length&&html`<p className="sub">Belum ada jadwal remunerasi semester.</p>`}${[...sem.entries].sort((a,b)=>a.date.localeCompare(b.date)).map(e=>html`<div className="row" key=${e.id}><div><b>${personal(e.name)}</b><div className="sub">${e.date} · Estimasi</div></div><div className="right"><b className="n">${m(e.amount)}</b><div><button className="act" onClick=${()=>openSemesterEntry(e)}>Ubah</button><${Confirm} label="Hapus" onYes=${()=>removeSemesterEntry(e.id)}/></div></div></div>`)}
       </section>
     </div>
     <section className="card"><div className="toolbar"><h2>Rincian proyeksi ${monthName(month)}</h2><button className="link" onClick=${()=>go('Pemasukan')}>Catat pemasukan aktual</button></div><p className="sub">Gapok, uang makan, remunerasi, P3, dan sumber lain dari menu Pemasukan.</p>
-      ${f.lines.map(x=>html`<div className="row" key=${x.id}><div><b>${x.name}</b><div className="sub">${x.detail} · ${m(x.expected)}</div><div className="sub">Diterima ${m(x.got)}${x.closed?' · Ditutup':''}</div></div><div className="right"><b className="n">${m(x.wait)}</b><div className="sub">Belum diterima</div>${(x.wait>0||x.closed)&&html`<button className="act" onClick=${()=>toggleClosed(x.id,month)}>${x.closed?'Buka estimasi':'Tutup estimasi'}</button>`}</div></div>`)}
+      ${f.lines.map(x=>html`<div className="row" key=${x.id}><div><b>${personal(x.name)}</b><div className="sub">${x.detail} · ${m(x.expected)}</div><div className="sub">Diterima ${m(x.got)}${x.closed?' · Ditutup':''}</div></div><div className="right"><b className="n">${m(x.wait)}</b><div className="sub">Belum diterima</div>${(x.wait>0||x.closed)&&html`<button className="act" onClick=${()=>toggleClosed(x.id,month)}>${x.closed?'Buka estimasi':'Tutup estimasi'}</button>`}</div></div>`)}
     </section>
     <section className="card"><h2>Proyeksi 12 bulan</h2><p className="sub">Nominal tiap bulan berasal dari sumber yang diaktifkan. Tidak memperlakukan estimasi sebagai saldo tersedia.</p><div className="forecast-scroll"><table className="forecast-table"><thead><tr><th>Bulan</th><th>Rencana</th><th>Diterima</th><th>Belum diterima</th><th>Proyeksi total</th></tr></thead><tbody>${rows.map(x=>html`<tr key=${x.month}><td><button className="link" onClick=${()=>setMonth(x.month)}>${monthName(x.month,{month:'short',year:'numeric'})}</button></td><td>${m(x.expected)}</td><td>${m(x.actual)}</td><td>${m(x.pending)}</td><td><b>${m(x.projected)}</b></td></tr>`)}<tr><th>Total</th><th>${m(sum(rows,x=>x.expected))}</th><th>${m(sum(rows,x=>x.actual))}</th><th>${m(sum(rows,x=>x.pending))}</th><th>${m(sum(rows,x=>x.projected))}</th></tr></tbody></table></div></section>
   </div>`;
@@ -997,12 +1018,12 @@ function Publications({s,m,month,go,openAcademic,openPublication,deletePublicati
     ${!filtered.length&&html`<section className="card"><h2>${all.length?'Tidak ada artikel yang cocok':'Mulai perjalanan publikasi'}</h2><p className="sub">${all.length?'Ubah filter untuk melihat artikel lainnya.':'Tambahkan naskah yang sedang disusun, jurnal tujuan, kuartil, dan perkiraan insentif P3.'}</p>${!all.length&&html`<button className="link" onClick=${()=>openPublication()}>Tambah artikel pertama</button>`}</section>`}
     <div className="fund-grid">${filtered.map(p=>html`<section className="card fund-card p3-card" key=${p.id}>
       <div className="toolbar"><span className="fund-chip">${QUARTILES[p.quartile]}${p.year?' · '+p.year:''}</span><span className="fund-chip">${PUB_STAGES[p.stage]}</span></div>
-      <h2>${p.title}</h2><p className="sub">${p.journal||'Jurnal belum ditentukan'}${p.publishedDate?' · Terbit '+p.publishedDate:''}</p>
+      <h2>${personal(p.title)}</h2><p className="sub">${p.journal||'Jurnal belum ditentukan'}${p.publishedDate?' · Terbit '+p.publishedDate:''}</p>
       ${p.doi&&html`<p className="sub p3-wrap">DOI: ${p.doi}</p>`}
       <div className="fund-balance"><span className="sub">Diterima aktual · ${p.status}</span><strong className="n">${m(p.received)}</strong></div>
       <div className="bar fund-progress" role="progressbar" aria-label="Progres pencairan P3" aria-valuenow=${Math.min(100,p.estimate>0?Math.round(p.received/p.estimate*100):0)} aria-valuemin="0" aria-valuemax="100"><i style=${{width:Math.min(100,p.estimate>0?p.received/p.estimate*100:0)+'%'}}/></div>
       <div className="portfolio-stats"><div><span className="sub">Estimasi bersih</span><b className="n">${m(p.estimate)}</b></div><div><span className="sub">Sisa estimasi</span><b className="n">${m(p.pending)}</b></div><div><span className="sub">Alokasi historis</span><b className="n">${m(p.allocated)}</b></div><div><span className="sub">Belum ditautkan ke tujuan</span><b className="n">${m(p.available)}</b></div></div>
-      <div className="fund-month"><h3>Pengajuan P3 · ${CLAIM_STAGES[p.claim]}</h3><p className="sub">Target pencairan: ${p.expectedDate||'Belum dijadwalkan'}</p><p className="sub">${p.closed?'Estimasi ditutup':p.forecast?'Disertakan dalam proyeksi saat aktif':'Tidak disertakan dalam proyeksi'}${p.expectedDate&&p.pending>0&&p.expectedDate<TODAY?' · Melewati perkiraan tanggal':''}</p>${p.intendedGoal&&html`<p className="sub">Rencana penggunaan: ${goalName(p.intendedGoal)} (belum menjadi saldo tujuan)</p>`}${p.note&&html`<p className="sub p3-wrap">${p.note}</p>`}</div>
+      <div className="fund-month"><h3>Pengajuan P3 · ${CLAIM_STAGES[p.claim]}</h3><p className="sub">Target pencairan: ${p.expectedDate||'Belum dijadwalkan'}</p><p className="sub">${p.closed?'Estimasi ditutup':p.forecast?'Disertakan dalam proyeksi saat aktif':'Tidak disertakan dalam proyeksi'}${p.expectedDate&&p.pending>0&&p.expectedDate<TODAY?' · Melewati perkiraan tanggal':''}</p>${p.intendedGoal&&html`<p className="sub">Rencana penggunaan: ${goalName(p.intendedGoal)} (belum menjadi saldo tujuan)</p>`}${p.note&&html`<p className="sub p3-wrap">${personal(p.note)}</p>`}</div>
       <div className="fund-actions"><button className="btn primary" onClick=${()=>openReceipt(p)}>+ Catat / tautkan pencairan</button><button className="btn" onClick=${()=>openPublication(p)}>Ubah artikel & P3</button></div>
       <details className="fund-history" open=${p.receipts.length>0}><summary>Riwayat pencairan (${p.receipts.length})</summary>
         ${!p.receipts.length&&html`<p className="sub">Belum ada pencairan tercatat.</p>`}
@@ -1068,7 +1089,7 @@ function simRead(raw,rules){
   const result={};
   for(const [k,label,min,max,integer,kind] of rules){
     const n=parseNum(raw[k]??'');
-    if(!Number.isFinite(n)||n<min||n>max||integer&&!Number.isInteger(n))return {error:'Isi '+label+' dengan nilai '+(integer?'bilangan bulat ':'')+'yang valid ('+min.toLocaleString('id-ID')+'–'+max.toLocaleString('id-ID')+').'};
+    if(!Number.isFinite(n)||n<min||n>max||integer&&!Number.isInteger(n))return {error:'Isi '+label+' dengan nilai '+(integer?'bilangan bulat ':'')+'yang valid ('+min.toLocaleString(locale)+'–'+max.toLocaleString(locale)+').'};
     result[k]=kind==='money'?moneyRound(n):n;
   }
   return result;
@@ -1141,7 +1162,7 @@ function simulateNetWorth(raw,start=TODAY.slice(0,7)){
 /* ===== Phase 9 interface ===== */
 function SimField({label,value,onChange,kind='money',hide=false,options,hint}){
   return html`<label className="sim-field"><span>${label}</span>
-    ${options?html`<select value=${value} onChange=${e=>onChange(e.target.value)}>${options.map(([k,l])=>html`<option key=${k} value=${k}>${l}</option>`)}</select>`:html`<input type=${hide&&kind==='money'?'password':'text'} inputMode=${kind==='int'?'numeric':'decimal'} autoComplete="off" value=${value??''} onChange=${e=>onChange(e.target.value)} placeholder=${kind==='money'?'Rp 0':kind==='percent'?'0':'0'}/>`}
+    ${options?html`<select value=${value} onChange=${e=>onChange(e.target.value)}>${options.map(([k,l])=>html`<option key=${k} value=${k}>${l}</option>`)}</select>`:html`<${Numeric} type=${hide&&kind==='money'?'password':'text'} inputMode=${kind==='int'?'numeric':'decimal'} autoComplete="off" value=${value??''} onChange=${e=>onChange(e.target.value)} placeholder=${kind==='money'?'Rp 0':kind==='percent'?'0':'0'}/>`}
     ${hint&&html`<small className="sub">${hint}</small>`}
   </label>`;
 }
@@ -1160,7 +1181,7 @@ function SimView({s,m,hide,month,go}){
   const reset=()=>setForms(prev=>({...prev,[tab]:simulatorDefaults(base)[tab]}));
   const field=(k,label,kind='money',hint='',options)=>html`<${SimField} key=${k} label=${label} value=${f[k]} onChange=${v=>edit(k,v)} kind=${kind} hide=${hide} hint=${hint} options=${options}/>`;
   const fields=(...items)=>html`<div className="sim-fields">${items}</div>`;
-  const num=(v,d=1)=>hide?'•••':v.toLocaleString('id-ID',{maximumFractionDigits:d});
+  const num=(v,d=1)=>hide?'•••':v.toLocaleString(locale,{maximumFractionDigits:d});
   const duration=n=>n===null?'Tidak tercapai dengan setoran saat ini':n===0?'Sudah tercapai':num(n,0)+' bulan';
   const tone=v=>v<0?'err':'pnl-up';
   const useActual=()=>replace({income:simFmt(base.actualIncome)});
@@ -1376,7 +1397,7 @@ function csvCell(v){
   return '"'+x.replace(/"/g,'""')+'"';
 }
 function reportCSV(s,r){
-  const rows=[['FINORA V10.0','Periode',r.start,r.end],['Pemasukan aktual',r.income],['Pengeluaran aktual',r.expense],['Pokok utang',r.principal],['Surplus setelah pokok',r.surplus],['Transfer internal (bukan pengeluaran)',r.transfer],[],['Posisi saat ini (bukan historis)',TODAY],['Aset',r.assets],['Liabilitas',r.debts],['Kekayaan bersih',r.net],[],['Akun','Kategori','Unit','Jumlah','Nilai Rp','Dicadangkan Rp'],...r.accounts.map(a=>[a.name,a.cls,a.unit||'Rp',a.qty,a.value,a.reserved]),[],['Tanggal','Jenis','Akun','Tujuan','Label','Kategori/sumber','Nominal','Satuan nominal','Kuantitas transfer'],...r.tx.map(t=>{const a=s.accounts.find(a=>a.id===t.acc),b=s.accounts.find(a=>a.id===t.to);return [t.date,TYPES[t.type],a?.name,b?.name,t.label,t.cat||s.sources.find(x=>x.id===t.src)?.name||'',t.amt,t.type==='adjust'?(unitOf(a)||'Rp'):'Rp',t.qty??'']})];
+  const rows=[['FINORA V10.1.0','Periode',r.start,r.end],['Pemasukan aktual',r.income],['Pengeluaran aktual',r.expense],['Pokok utang',r.principal],['Surplus setelah pokok',r.surplus],['Transfer internal (bukan pengeluaran)',r.transfer],[],['Posisi saat ini (bukan historis)',TODAY],['Aset',r.assets],['Liabilitas',r.debts],['Kekayaan bersih',r.net],[],['Akun','Kategori','Unit','Jumlah','Nilai Rp','Dicadangkan Rp'],...r.accounts.map(a=>[a.name,a.cls,a.unit||'Rp',a.qty,a.value,a.reserved]),[],['Tanggal','Jenis','Akun','Tujuan','Label','Kategori/sumber','Nominal','Satuan nominal','Kuantitas transfer'],...r.tx.map(t=>{const a=s.accounts.find(a=>a.id===t.acc),b=s.accounts.find(a=>a.id===t.to);return [t.date,TYPES[t.type],a?.name,b?.name,t.label,t.cat||s.sources.find(x=>x.id===t.src)?.name||'',t.amt,t.type==='adjust'?(unitOf(a)||'Rp'):'Rp',t.qty??'']})];
   return '\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');
 }
 function PwaStatus(){
@@ -1396,7 +1417,7 @@ function Reports({s,m,month,hide}){
     <div className="grid">${breakdown('Sumber pemasukan',r.incomeGroups)}${breakdown('Kategori pengeluaran',r.expenseGroups)}</div>
     <section className="card stack"><h2>Rekonsiliasi periode</h2>${[['Surplus sebelum pokok',r.operating],['Transfer antar akun (volume, bukan beban)',r.transfer],['Bunga/biaya cicilan & investasi (bagian pengeluaran)',r.fees]].map(([k,v])=>html`<div className="row" key=${k}><span>${k}</span><b className="n">${m(v)}</b></div>`)}<p className="sub">${r.adjustments} penyesuaian saldo terpisah dari arus kas; penyesuaian dapat menggunakan unit aset selain rupiah.</p></section>
     <section className="hero"><span>Posisi kekayaan saat ini · ${TODAY}</span><strong className="big n">${m(r.net)}</strong><div className="split"><div><small>Aset</small><b className="n">${m(r.assets)}</b></div><div><small>Liabilitas</small><b className="n">${m(r.debts)}</b></div></div><p>Saldo terkini dan harga manual terakhir, bukan posisi historis akhir periode. Cadangan tujuan termasuk dalam aset, bukan aset tambahan.</p></section>
-    <section className="card"><h2>Posisi akun & dana</h2>${r.accounts.length?r.accounts.map(a=>html`<div key=${a.id} className="row"><div><b>${a.name}</b><p className="sub">${a.cls} · dicadangkan ${m(a.reserved)}</p></div><b className="n">${m(a.value)}</b></div>`):html`<p className="sub">Belum ada akun.</p>`}</section>
+    <section className="card"><h2>Posisi akun & dana</h2>${r.accounts.length?r.accounts.map(a=>html`<div key=${a.id} className="row"><div><b>${personal(a.name)}</b><p className="sub">${a.cls} · dicadangkan ${m(a.reserved)}</p></div><b className="n">${m(a.value)}</b></div>`):html`<p className="sub">Belum ada akun.</p>`}</section>
     <section className="card"><h2>Anggaran bulan referensi · ${monthName(month)}</h2><p className="sub">Realisasi pos anggaran mencakup transfer alokasi yang relevan; bukan pengeluaran aktual total.</p>${r.budget.filter(x=>x.planned||x.actual).map(x=>html`<div key=${x.p} className="row"><span>${x.p}</span><div><b className="n">${m(x.actual)}</b><p className="sub">Rencana ${m(x.planned)}</p></div></div>`)}${!r.budget.some(x=>x.planned||x.actual)&&html`<p className="sub">Belum ada anggaran/realisasi.</p>`}</section>
     <section className="card"><h2>Forecast bulan referensi · ${monthName(month)}</h2><div className="row"><span>Aktual</span><b className="n">${m(r.forecast.actual)}</b></div><div className="row"><span>Belum diterima (bukan aset)</span><b className="n">${m(r.forecast.pending)}</b></div></section>
     ${hide&&html`<p className="sub">Mode privasi aktif. CSV dinonaktifkan; cetak hanya menampilkan nominal tersamar.</p>`}
@@ -1410,8 +1431,10 @@ function App(){
   const [month,setMonth]=useState(TODAY.slice(0,7));
   const [modal,setModal]=useState(null);
   const [note,setNote]=useState('');
+  const [updateReady,ready]=useState(!!window.finoraPwa.update);
+  React.useEffect(()=>{const check=()=>ready(!!window.finoraPwa.update);check();window.addEventListener('finora-pwa',check);return ()=>window.removeEventListener('finora-pwa',check)},[]);
   const c=calc(s,month);
-  const m=(v,unit)=>hide?(unit?'••• '+unit:'Rp ••••••'):unit?`${v.toLocaleString('id-ID',{maximumFractionDigits:6})} ${unit}`:rupiah(v);
+  const m=(v,unit)=>hide?(unit?'••• '+unit:'Rp ••••••'):unit?`${v.toLocaleString(locale,{maximumFractionDigits:6})} ${unit}`:rupiah(v);
   const toggle=()=>{save('hide',!hide);setHide(!hide)};
   const go=p=>{setPage(p);setNote('');window.scrollTo(0,0)};
   const update=(next,replace=false)=>{writeError='';try{setS(persistLedger(next,replace));setNote('');return true}catch(e){writeError='Perubahan tidak disimpan: '+e.message;setNote(writeError);return false}};
@@ -1468,26 +1491,36 @@ function App(){
     const allocations={...s.allocations};delete allocations[id];problem?setNote(problem):update({...s,tx,allocations});
   };
   const openAcc=(a,defaultCls='Kas & bank')=>setModal({kind:'acc',title:a?'Ubah akun':'Tambah akun',
-    init:a?{id:a.id,name:a.name,cls:a.cls,open:str(a.open),price:unitOf(a)?str(a.quote??a.price):'',currency:a.quoteCurrency||'IDR',fx:a.fx?str(a.fx):'',priceDate:a.priceDate||TODAY,symbol:a.symbol||'',openingCost:a.openingCost==null?'':str(a.openingCost)}:{name:'',cls:defaultCls,open:'0',price:'',currency:'IDR',fx:'',priceDate:TODAY,symbol:'',openingCost:''}});
+    init:a?{mode:'simple',value:str(a.open),platform:a.platform,notes:a.notes,id:a.id,name:a.name,cls:a.cls,open:str(a.open),price:unitOf(a)?str(a.quote??a.price):'',currency:a.quoteCurrency||'IDR',fx:a.fx?str(a.fx):'',priceDate:a.priceDate||TODAY,symbol:a.symbol||'',openingCost:a.openingCost==null?'':str(a.openingCost)}:{name:'',cls:defaultCls,open:'',price:'',currency:'IDR',fx:'',priceDate:TODAY,symbol:'',openingCost:''}});
   const saveAcc=v=>{
     const old=s.accounts.find(a=>a.id===v.id),snapshot=!!old?.basis||!!old?.cutover;
-    const cls=v.cls,units=old&&old.cls===cls?!!old.units:['RDPU','ETF'].includes(cls);
-    const unit=unitOf({cls,units}),open=snapshot?old.open:round(parseNum(v.open));
-    const quote=parseNum(v.price),currency=cls==='ETF'&&unit&&v.currency==='USD'?'USD':'IDR';
-    const fx=currency==='USD'?parseNum(v.fx):1,price=unit?quote*fx:undefined;
+    const cls=v.cls,{units,valueOnly}=modes(old,v,cls);
+    const unit=unitOf({cls,units,valueOnly}),open=snapshot?old.open:round(parseNum(!unit&&investment({cls})&&(!old||old.cls!==cls||!s.tx.some(t=>t.to===old.id||t.acc===old.id))?v.value:v.open));
+    const quote=parseNum(v.price),currency=cls!=='Tabungan USD'&&investment({cls})&&v.currency==='USD'?'USD':'IDR';
+    const fx=unit&&currency==='USD'?parseNum(v.fx):1,price=unit?quote*fx:undefined;
     const openingCost=v.openingCost===''||v.openingCost==null?null:parseNum(v.openingCost);
     if(!v.name.trim()||!Object.hasOwn(CATS,cls))return 'Isi nama dan kategori akun.';
     if(old&&(investment(old)||s.tx.some(t=>t.acc===old.id||t.to===old.id)||s.funds.some(f=>f.acc===old.id))&&old.cls!==cls)return 'Kategori akun yang memiliki riwayat tidak dapat diubah.';
     if(!Number.isFinite(open)||open<0)return 'Isi saldo awal yang valid.';
     if(unit&&(!Number.isFinite(quote)||quote<=0||!Number.isFinite(fx)||fx<=0||!Number.isFinite(price)||!validDate(v.priceDate||TODAY)||(v.priceDate||TODAY)>TODAY))return 'Isi harga, kurs, dan tanggal yang valid.';
     if(investment({cls})&&openingCost!==null&&(!Number.isFinite(openingCost)||openingCost<0||open===0&&openingCost!==0))return 'Modal awal tidak valid.';
-    const a={...old,id:v.id||uid(),name:v.name.trim(),cls,units,open,price,quote:unit?quote:undefined,quoteCurrency:currency,fx:unit?fx:undefined,priceDate:unit?(v.priceDate||TODAY):undefined,symbol:v.symbol||'',openingCost:investment({cls})?openingCost:undefined};
+    const a={...old,id:v.id||uid(),name:v.name.trim(),cls,units,valueOnly,platform:v.platform||'',notes:v.notes||'',open,price,quote:unit?quote:undefined,quoteCurrency:currency,fx:unit?fx:undefined,priceDate:unit?(v.priceDate||TODAY):undefined,symbol:v.symbol||'',openingCost:investment({cls})?openingCost:undefined};
+    if(old&&unit&&v.mode!=='advanced'){
+      for(const k of ['open','quote','quoteCurrency','fx','price','priceDate'])a[k]=old[k];
+    }
     const accounts=v.id?s.accounts.map(x=>x.id===v.id?a:x):[...s.accounts,a];
     if(negative(s.tx,accounts))return 'Saldo awal terlalu kecil untuk transaksi yang ada.';
     const problem=ledgerError({...s,accounts});if(problem)return problem;
     update({...s,accounts});return '';
   };
   const delAcc=a=>{
+    if(investment(a)){
+      const depends=obj=>obj===a.id||!!obj&&typeof obj==='object'&&Object.values(obj).some(depends);
+      if(a.basis||a.cutover||depends({...s,accounts:s.accounts.filter(x=>x!==a)})){
+        setNote(tr('Instrumen terhubung. Arsipkan untuk menjaga riwayat dan saldo.'));return;
+      }
+      if(!confirm(a.name+' — '+tr('Hapus permanen? Nilai aset keluar dari kekayaan bersih. Tidak ada penjualan atau perubahan kas.')))return;
+    }
     if(s.liabilities.some(l=>l.account===a.id)){setNote('Rekening dipakai sebagai rekening pembayaran utang. Ubah rekening di menu Cicilan terlebih dahulu.');return}
     if(s.funds.some(f=>f.acc===a.id)){setNote('Akun masih terhubung ke tujuan atau sinking fund.');return}
     const n=s.tx.filter(t=>t.acc===a.id||t.to===a.id).length;
@@ -1496,7 +1529,7 @@ function App(){
   const commitInv=next=>{const problem=ledgerError(next);if(problem)return problem;return update(next)?'':writeError};
   const patchAccount=(a,changes)=>commitInv({...s,accounts:s.accounts.map(x=>x.id===a.id?{...x,...changes}:x)});
   const openPrice=a=>{
-    const u=unitOf(a),foreign=a.cls==='ETF'&&a.quoteCurrency==='USD';
+    const u=unitOf(a),foreign=a.quoteCurrency==='USD';
     setModal({title:'Perbarui '+(u?'harga / kurs':'nilai pasar')+' · '+a.name,
       init:{price:str(u?(a.quote??a.price):balance(s.tx,a)),fx:a.fx?str(a.fx):'',date:TODAY},
       fields:()=>[{k:'price',num:1,label:u?(a.cls==='Tabungan USD'?'Kurs rupiah per USD':'Harga per '+u+' ('+(foreign?'USD':'Rp')+')'):'Nilai pasar total (Rp)'},...(foreign?[{k:'fx',num:1,label:'Kurs USD/IDR'}]:[]),{k:'date',type:'date',label:'Tanggal penilaian'}],
@@ -1523,16 +1556,16 @@ function App(){
     }});
   };
   const convertLegacy=a=>{
-    if(unitOf(a)||!['RDPU','ETF'].includes(a.cls))return;
+    if(unitOf(a))return;
     if(s.funds.some(f=>f.acc===a.id)){setNote('Akun Rp masih terhubung ke tujuan/sinking fund. Pertahankan mode Rp agar data lama aman, atau buat akun unit terpisah dan pindahkan saldo setelah melepaskan cadangan.');return}
     const current=balance(s.tx,a),oldStats=investmentStats(s,a);
     setModal({title:'Aktifkan unit · '+a.name,
       init:{qty:'',price:'',currency:'IDR',fx:'',cost:oldStats.basis===null?'':str(oldStats.basis)},
-      fields:v=>[{k:'qty',num:1,label:'Jumlah unit / saham saat ini'},{k:'currency',label:'Mata uang harga',options:a.cls==='ETF'?[['IDR','IDR'],['USD','USD']]:[['IDR','IDR']]},{k:'price',num:1,label:'Harga pasar per unit / saham' },...(v.currency==='USD'?[{k:'fx',num:1,label:'Kurs USD/IDR'}]:[]),{k:'cost',num:1,label:'Modal tersisa (Rp, opsional)'},{k:'confirm',label:'Konfirmasi konversi',options:[['no','Pilih konfirmasi'],['yes','Ya, ganti satuan saldo; pertahankan transaksi lama'] ],hint:'Nilai Rp lama '+m(current)+'. Nilai baru harus setara (selisih maksimal Rp1 akibat pembulatan).'}],
+      fields:v=>[{k:'qty',num:1,label:'Jumlah unit / saham saat ini'},{k:'currency',label:'Mata uang harga',options:a.cls!=='Tabungan USD'?[['IDR','IDR'],['USD','USD']]:[['IDR','IDR']]},{k:'price',num:1,label:'Harga pasar per unit / saham' },...(v.currency==='USD'?[{k:'fx',num:1,label:'Kurs USD/IDR'}]:[]),{k:'cost',num:1,label:'Modal tersisa (Rp, opsional)'},{k:'confirm',label:'Konfirmasi konversi',options:[['no','Pilih konfirmasi'],['yes','Ya, ganti satuan saldo; pertahankan transaksi lama'] ],hint:'Nilai Rp lama '+m(current)+'. Nilai baru harus setara (selisih maksimal Rp1 akibat pembulatan).'}],
       onSave:v=>{
         const qty=round(parseNum(v.qty)),quote=parseNum(v.price),fx=v.currency==='USD'?parseNum(v.fx):1,price=quote*fx,cost=v.cost===''||v.cost==null?null:parseNum(v.cost);
         if(v.confirm!=='yes'||!Number.isFinite(qty)||qty<0||!Number.isFinite(price)||price<=0||Math.abs(qty*price-current)>1||cost!==null&&(!Number.isFinite(cost)||cost<0||qty===0&&cost!==0))return 'Cek kuantitas × harga × kurs, modal, dan konfirmasi; nilai harus sama dengan saldo Rp saat ini.';
-        return patchAccount(a,{units:true,open:qty,price,quote,fx,quoteCurrency:v.currency,priceDate:TODAY,openingCost:cost,basis:undefined,cutover:{date:TODAY,ids:snapshotIds(s,a),oldValue:current}});
+        return patchAccount(a,{units:true,valueOnly:false,open:qty,price,quote,fx,quoteCurrency:v.currency,priceDate:TODAY,openingCost:cost,basis:undefined,cutover:{date:TODAY,ids:snapshotIds(s,a),oldValue:current}});
       }});
   };
   const bankAccounts=s.accounts.filter(a=>a.cls==='Kas & bank');
@@ -1540,7 +1573,7 @@ function App(){
     if(!bankAccounts.length){setNote('Buat rekening kas/bank untuk transaksi investasi.');return}
     const u=unitOf(a),buy=kind==='buy';
     setModal({title:(buy?'Beli / top up':'Jual / cairkan')+' · '+a.name,
-      init:{bank:bankAccounts[0].id,qty:'',amt:'',fee:'0',date:TODAY,note:'',cat:buy?(a.cls==='RDPU'?'Tabungan':a.cls==='Tabungan USD'?'Dana S3':a.cls==='Emas'?'Emas':'ETF'):''},
+      init:{bank:bankAccounts[0].id,qty:'',amt:'',fee:'0',date:TODAY,note:'',cat:buy?(a.cls==='RDPU'?'Tabungan':a.cls==='Tabungan USD'?'Dana S3':a.cls==='Emas'?'Emas':a.cls.includes('ETF')?'ETF':'Investasi'):''},
       fields:()=>[{k:'bank',label:buy?'Dibayar dari rekening':'Diterima ke rekening',options:opt(bankAccounts)},
         ...(u?[{k:'qty',num:1,label:'Jumlah '+u,hint:buy?'Kuantitas sesuai konfirmasi transaksi.':'Saldo bebas '+m(Math.max(0,freeQty(s,a)),u)}]:[]),
         {k:'amt',num:1,label:buy?'Nilai pembelian sebelum biaya (Rp)':'Hasil penjualan sebelum biaya (Rp)'},
@@ -1889,7 +1922,7 @@ function App(){
   const switchMode=()=>{const nominal={...s.nominal};if(nominal[month])delete nominal[month];else nominal[month]=Object.fromEntries(c.lines.map(l=>[l.p,l.planned]));update({...s,nominal})};
   const openAllocation=()=>{const income=s.tx.filter(t=>t.type==='in'&&t.date.startsWith(month));if(!income.length){setNote('Catat pemasukan aktual terlebih dahulu.');return}setModal({title:'Alokasi per pemasukan',init:{id:income[0].id},fields:v=>[{k:'id',label:'Pemasukan',options:income.map(t=>[t.id,t.label+' · '+m(t.amt)])},...POS.map(p=>({k:p,label:p,num:1,hint:'Nominal Rp'}))],onSave:v=>{const t=income.find(t=>t.id===v.id),a=Object.fromEntries(POS.map(p=>[p,parseNum(v[p]??s.allocations[t.id]?.[p]??0)]));if(Object.values(a).some(x=>!Number.isFinite(x)||x<0)||sum(Object.values(a),x=>x)>t.amt)return 'Alokasi tidak valid atau melebihi pemasukan.';const allocations={...s.allocations,[t.id]:a};const nominal=Object.fromEntries(POS.map(p=>[p,sum(income,x=>allocations[x.id]?.[p]||0)]));update({...s,allocations,nominal:{...s.nominal,[month]:nominal}});return ''}})};
   const backup=()=>{if(recoveryProblem){if(activeRaw!==null)downloadFile('finora-recovery-raw-'+TODAY+'.json',activeRaw,'application/json');else setNote('Data lokal tidak tersedia.');return}downloadFile('finora-backup-'+TODAY+'.json',JSON.stringify(s,null,2),'application/json')};
-  const restoreData=next=>{if(window.confirm('Ganti seluruh ledger dengan backup ini? '+next.accounts.length+' akun, '+next.tx.length+' transaksi. Salinan data sebelumnya disimpan lokal.')){if(update(next,true))setNote('Backup berhasil dipulihkan. Periksa saldo dan transaksi.')}};
+  const restoreData=next=>{if(window.confirm(locale==='en-US'?'Replace the ledger with '+next.accounts.length+' accounts and '+next.tx.length+' transactions? A local recovery copy will be saved.':'Ganti seluruh ledger dengan backup ini? '+next.accounts.length+' akun, '+next.tx.length+' transaksi. Salinan data sebelumnya disimpan lokal.')){if(update(next,true))setNote('Backup berhasil dipulihkan. Periksa saldo dan transaksi.')}};
   const restore=async e=>{const input=e.target;try{const file=input.files[0];if(!file)return;if(file.size>MAX_BACKUP)throw Error('Backup terlalu besar (maksimum 4 MiB).');restoreData(parseBackup(await file.text()))}catch(err){setNote('Impor gagal: '+err.message)}finally{input.value=''}};
   const recover=()=>{try{const raw=localStorage.getItem(RECOVERY_KEY);if(!raw)throw Error('Tidak ada snapshot pemulihan.');restoreData(parseBackup(raw))}catch(e){setNote('Pemulihan gagal: '+e.message)}};
   const exportRecovery=()=>{try{const raw=localStorage.getItem(RECOVERY_KEY);if(!raw)throw Error('Tidak ada snapshot pemulihan.');downloadFile('finora-recovery-'+TODAY+'.json',raw,'application/json')}catch(e){setNote(e.message)}};
@@ -1901,7 +1934,7 @@ function App(){
   const months=[...new Set([TODAY.slice(0,7),month,...Array.from({length:37},(_,i)=>shift(TODAY.slice(0,7),i-12)),...s.tx.map(t=>t.date.slice(0,7)),...s.fundEntries.map(e=>e.date.slice(0,7)),...s.liabilities.flatMap(l=>l.schedule?.rows.map(r=>r.date.slice(0,7))||[]),...s.lecturer.semester.entries.map(e=>e.date.slice(0,7)),...s.academic.publications.filter(p=>p.expectedDate).map(p=>p.expectedDate.slice(0,7)),...s.lecturer.calendar.flatMap(e=>[e.start.slice(0,7),e.end.slice(0,7)]),...Object.keys(s.lecturer.monthly.overrides),...Object.keys(s.lecturer.meal.overrides)])].sort().reverse();
   const inTabs=TABS.some(t=>t[0]===page);
   return html`<div className="app"><a href="#content" className="skip-link">Lewati ke konten</a>
-    <aside><${Logo}/><${NavGroups} page=${page} go=${go}/><div className="side-bottom"><p className="sub">FINORA · V10.0</p></div></aside>
+    <aside><${Logo}/><${NavGroups} page=${page} go=${go}/><div className="side-bottom"><p className="sub">FINORA · V10.1.0</p></div></aside>
     <main id="content">
       <div className="mobile mobile-brand"><${Logo}/></div>
       <header>
@@ -1913,9 +1946,10 @@ function App(){
         </div>
       </header>
       ${(!storageOK||recoveryProblem)&&html`<p className="err note" role="alert">${recoveryProblem||'Penyimpanan peramban tidak tersedia. Perubahan tidak akan disimpan.'}</p>`}
+      ${updateReady&&!modal&&html`<button className="btn" onClick=${window.finoraPwa.update}>Update tersedia · Muat ulang setelah menyimpan</button>`}
       ${note&&html`<p className="err note" role="alert">${note}</p>`}
       ${page==='Ringkasan'?html`<div>
-          <div className="dashboard-top"><${NetWorth} c=${c} m=${m}/><section className="card quick-card"><div className="toolbar"><h2>Aksi cepat</h2></div><${QuickActions} openTx=${openTx} go=${go} hasAccounts=${s.accounts.length>0}/>${!s.accounts.length&&html`<p className="sub">Tambahkan akun untuk mulai mencatat transaksi.</p>`}</section></div><div className="toolbar portfolio-jump"><span className="sub">Nilai investasi <b className="n">${m(sum(s.accounts.filter(investment),a=>valueOf(s,a)))}</b></span><button className="link" onClick=${()=>go('Investasi')}>Lihat portofolio</button></div>
+          <div className="dashboard-top"><${NetWorth} go=${go} c=${c} m=${m}/><section className="card quick-card"><div className="toolbar"><h2>Aksi cepat</h2></div><${QuickActions} openTx=${openTx} go=${go} hasAccounts=${s.accounts.length>0}/>${!s.accounts.length&&html`<p className="sub">Tambahkan akun untuk mulai mencatat transaksi.</p>`}</section></div><div className="toolbar portfolio-jump"><span className="sub">Nilai investasi <b className="n">${m(sum(s.accounts.filter(investment),a=>valueOf(s,a)))}</b></span><button className="link" onClick=${()=>go('Investasi')}>Lihat portofolio</button></div>
           <${MonthSummary} c=${c} m=${m}/><div className="grid dashboard-charts"><${CashFlow} flow=${c.flow} m=${m}/><${Allocation} c=${hide?{...c,prices:'Disembunyikan'}:c} m=${m}/></div><div className="grid dashboard-goals"><${Goals} c=${c} m=${m} go=${go}/><${Recent} s=${s} m=${m} go=${go}/></div><div className="dashboard-lower"><section className="card"><div className="toolbar"><h2>Proyeksi pendapatan</h2><button className="link" onClick=${()=>go('Remunerasi')}>Lihat proyeksi</button></div><div className="portfolio-stats"><div><span className="sub">Aktual + estimasi bulan ini</span><b className="n">${m(c.income+c.pending)}</b></div><div><span className="sub">Belum diterima</span><b className="n">${m(c.pending)}</b></div></div></section><section className="card stack"><div className="toolbar"><h2>Cicilan · ${monthName(month,{month:'long'})}</h2><button className="link" onClick=${()=>go('Cicilan')}>Kelola cicilan</button></div><div className="portfolio-stats"><div><span className="sub">Pembayaran aktual</span><b className="n">${m(c.debtSummary.actual)}</b></div><div><span className="sub">Sisa tagihan terjadwal</span><b className="n">${m(c.debtSummary.due)}</b></div></div>${c.debtSummary.overdue>0&&html`<p className="sub err">Terlambat: ${m(c.debtSummary.overdue)}</p>`} ${c.debtSummary.noSchedule>0&&html`<p className="sub">${c.debtSummary.noSchedule} utang aktif belum memiliki jadwal.</p>`}</section>
           <section className="card"><div className="toolbar"><h2>Publikasi & P3</h2><button className="link" onClick=${()=>go('Publikasi & P3')}>Kelola publikasi</button></div><div className="portfolio-stats"><div><span className="sub">P3 diterima · bulan dipilih</span><b className="n">${m(sum(s.academic.receipts,r=>r.date.startsWith(month)?r.amount:0))}</b></div><div><span className="sub">Sisa estimasi artikel (semua periode)</span><b className="n">${m(sum(s.academic.publications,p=>publicationStats(s,p).pending))}</b></div></div><p className="sub">Estimasi belum menjadi aset.</p></section>
           <section className="card"><div className="toolbar"><h2>Simulasi keuangan</h2><button className="link" onClick=${()=>go('Simulator')}>Buka simulator</button></div><p className="sub">Uji target tabungan, perubahan pendapatan, pembelian, cicilan, dan proyeksi net worth tanpa mengubah catatan keuangan.</p></section></div>
@@ -1925,14 +1959,15 @@ function App(){
       :page==='Anggaran'?html`<${Budget} s=${s} m=${m} c=${c} hide=${hide} month=${month} setPct=${setPct} setNominal=${setNominal} switchMode=${switchMode} openAllocation=${openAllocation} applyTpl=${applyTpl} openTpl=${openTpl} toggleEst=${toggleEst} openDest=${openDest} openRec=${openRec} delRec=${id=>drop('recurring',id)} openTx=${openTx}/>`
       :page==='Transaksi'?html`<${Transactions} s=${s} m=${m} month=${month} openTx=${openTx} delTx=${delTx}/>`
       :['Tujuan keuangan','Sinking fund'].includes(page)?html`<${FundsPage} key=${page} s=${s} m=${m} month=${month} kind=${page==='Sinking fund'?'sinking':'goal'} openFund=${openFund} openEntry=${openEntry} deleteEntry=${deleteEntry} archiveFund=${archiveFund} deleteFund=${deleteFund} go=${go}/>`
-      :page==='Investasi'?html`<${Portfolio} s=${s} m=${m} hide=${hide} openAcc=${openAcc} openPrice=${openPrice} openBasis=${openBasis} openTrade=${openTrade} deleteTrade=${deleteTrade} convertLegacy=${convertLegacy} go=${go}/>`
+      :page==='Kekayaan bersih'?html`<${Overview} s=${s} c=${c} m=${m} go=${go}/>`
+      :page==='Investasi'?html`<${Portfolio} delAcc=${delAcc} archive=${a=>patchAccount(a,{archived:!a.archived})} s=${s} m=${m} hide=${hide} openAcc=${openAcc} openPrice=${openPrice} openBasis=${openBasis} openTrade=${openTrade} deleteTrade=${deleteTrade} convertLegacy=${convertLegacy} go=${go}/>`
       :page==='Cicilan'?html`<${Installments} s=${s} m=${m} hide=${hide} month=${month} openLoan=${openLoan} openSchedule=${openSchedule} editDue=${editDue} openPayment=${openPayment} removePayment=${removePayment} archiveLoan=${archiveLoan} deleteLoan=${deleteLoan} go=${go}/>`
       :page==='Uang makan'?html`<${MealPage} s=${s} m=${m} month=${month} openMeal=${openMeal} openCal=${openCal} removeCal=${removeCal} openMealOverride=${openMealOverride} clearMealOverride=${clearMealOverride} go=${go} setMonth=${setMonth}/>`
       :page==='Remunerasi'?html`<${RemunPage} s=${s} m=${m} month=${month} openMonthly=${openMonthly} openMonthOverride=${openMonthOverride} removeMonthOverride=${removeMonthOverride} openSemester=${openSemester} openSemesterEntry=${openSemesterEntry} removeSemesterEntry=${removeSemesterEntry} go=${go} toggleClosed=${toggleClosed} setMonth=${setMonth}/>`
       :page==='Publikasi & P3'?html`<${Publications} s=${s} m=${m} month=${month} go=${go} openAcademic=${openAcademic} openPublication=${openPublication} deletePublication=${deletePublication} openReceipt=${openReceipt} removeReceipt=${removeReceipt} openP3Allocation=${openP3Allocation} removeP3Allocation=${removeP3Allocation}/>`
       :page==='Simulator'?html`<${SimView} key=${month} s=${s} m=${m} hide=${hide} month=${month} go=${go}/>`
        :page==='Laporan'?html`<${Reports} s=${s} m=${m} month=${month} hide=${hide}/>`
-      :page==='Pengaturan'?html`<div className="stack settings-v10"><section className="card stack"><${Logo}/><h2>Data & backup</h2><p className="sub">FINORA V10.0 · Backup JSON kompatibel skema v2. Semua ledger disimpan di browser, bukan server. File backup tidak terenkripsi: jangan unggah ke GitHub atau bagikan.</p><button className="btn primary" onClick=${backup}>Ekspor backup JSON</button><label>Impor backup JSON (mengganti ledger)<input type="file" accept=".json,application/json" onChange=${restore}/></label><div className="report-actions"><button className="btn" onClick=${exportRecovery}>Unduh snapshot sebelum penggantian</button><button className="btn" onClick=${recover}>Pulihkan snapshot lokal</button></div><p className="sub">Satu snapshot sebelumnya dibuat saat impor/reset. Simpan backup di luar browser secara rutin.</p></section>
+      :page==='Pengaturan'?html`<div className="stack settings-v10"><label className="card">Bahasa<select value=${language} onChange=${e=>{save('language',e.target.value);location.reload()}}><option value="system">System default</option><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></label><section className="card stack"><${Logo}/><h2>Data & backup</h2><p className="sub">FINORA V10.1.0 · Backup JSON kompatibel skema v2. Semua ledger disimpan di browser, bukan server. File backup tidak terenkripsi: jangan unggah ke GitHub atau bagikan.</p><button className="btn primary" onClick=${backup}>Ekspor backup JSON</button><label>Impor backup JSON (mengganti ledger)<input type="file" accept=".json,application/json" onChange=${restore}/></label><div className="report-actions"><button className="btn" onClick=${exportRecovery}>Unduh snapshot sebelum penggantian</button><button className="btn" onClick=${recover}>Pulihkan snapshot lokal</button></div><p className="sub">Satu snapshot sebelumnya dibuat saat impor/reset. Simpan backup di luar browser secara rutin.</p></section>
       <section className="card stack"><h2>Integritas keuangan</h2><button className="btn" onClick=${checkData}>Periksa integritas ledger</button>${integrityWarnings(s).map(w=>html`<p key=${w} className="sub note">${w}</p>`)}${!integrityWarnings(s).length&&html`<p className="sub">Tidak ada peringatan rekonsiliasi yang terdeteksi.</p>`}<p className="sub">Pemeriksaan tidak dapat memastikan saldo rekening eksternal atau kebenaran harga pasar.</p></section>
       <section className="card stack"><h2>Offline & penyimpanan</h2><${PwaStatus}/><button className="btn" onClick=${requestPersistent}>Minta penyimpanan persisten</button><p className="sub">Install dari menu browser jika tersedia. HTTPS atau localhost diperlukan untuk offline. Penyimpanan lokal tidak disinkronkan antar perangkat.</p><a className="link" href="assets/branding/brand-guidelines.webp" target="_blank" rel="noopener">Lihat pedoman brand FINORA</a></section>
       <section className="card stack"><h2>Penggantian data</h2><${Confirm} label="Mulai dari nol (hapus seluruh data)" onYes=${()=>update(blank(),true)}/><${Confirm} label="Muat data contoh (ganti seluruh data)" onYes=${reset}/></section></div>`
@@ -1945,3 +1980,28 @@ function App(){
   </div>`;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+
+function Overview({s,c,m,go}){
+  const holdings=s.accounts.filter(investment);
+  const total=list=>sum(list,a=>valueOf(s,a));
+  const row=(label,value,page,id)=>html`<button className="row worth-row" key=${id||label} onClick=${()=>{
+    go(page);
+    if(id)requestAnimationFrame(()=>document.getElementById('item-'+id)?.scrollIntoView({block:'center'}));
+  }}><span>${id?personal(label):label}</span><b className="n">${m(value)} ›</b></button>`;
+  const allocation=by=>[...new Set(holdings.map(by))].map(k=>row(k,total(holdings.filter(a=>by(a)===k)),'Investasi'));
+  return html`<div className="stack">
+    <section className="hero"><span>Kekayaan bersih</span><strong className="big n">${m(c.net)}</strong>
+      <div className="split"><div>Total aset<br/>${m(c.assets)}</div><div>Total liabilitas<br/>${m(c.debts)}</div></div>
+    </section>
+    <section className="card"><h2>Komposisi aset</h2>
+      ${row('Kas & bank',total(s.accounts.filter(a=>a.cls==='Kas & bank')),'Akun')}
+      ${row('Investasi',total(holdings),'Investasi')}
+      ${row('Lainnya',total(s.accounts.filter(a=>!investment(a)&&a.cls!=='Kas & bank')),'Akun')}
+    </section>
+    <div className="grid"><section className="card"><h2>Kategori</h2>${allocation(a=>category(a.cls))}</section>
+    <section className="card"><h2>Mata uang</h2>${allocation(quoteCurrency)}</section></div>
+    <section className="card"><h2>Akun</h2>${s.accounts.map(a=>row(a.name,valueOf(s,a),investment(a)&&!a.archived?'Investasi':'Akun',a.id))}</section>
+    <section className="card"><h2>Cicilan</h2>${s.liabilities.map(l=>row(l.name,owed(s.tx,l),'Cicilan',l.id))}</section>
+    <button className="btn" onClick=${()=>go('Ringkasan')}>Beranda</button>
+  </div>`;
+}
